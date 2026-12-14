@@ -1,5 +1,6 @@
 package com.exmikupro.mio.lexer
 
+import com.exmikupro.mio.highlight.MioSyntaxHighlighter
 import com.intellij.lexer.Lexer
 import com.intellij.psi.TokenType
 import com.intellij.psi.tree.IElementType
@@ -16,14 +17,22 @@ class MioLexerTest {
 
     @Test
     fun `highlights types and numbers`() {
-        val actual = tokens("int64 float32 Map Number 42 3.14 6e2")
+        val actual = tokens("int64 float32 Map Number uint64 resource cptr 42 3.14 6e2")
         assertEquals(
             listOf(
                 MioTokenTypes.TYPE, MioTokenTypes.TYPE, MioTokenTypes.TYPE, MioTokenTypes.TYPE,
+                MioTokenTypes.TYPE, MioTokenTypes.TYPE, MioTokenTypes.TYPE,
                 MioTokenTypes.INTEGER, MioTokenTypes.FLOAT, MioTokenTypes.FLOAT,
             ),
             actual.map { it.type },
         )
+    }
+
+    @Test
+    fun `uses keyword and built-in type colors for self-hosted tokens`() {
+        val highlighter = MioSyntaxHighlighter()
+        val keys = tokens("yuzuru resource cptr uint64").map { highlighter.getTokenHighlights(it.type).single() }
+        assertEquals(listOf(MioSyntaxHighlighter.KEYWORD) + List(3) { MioSyntaxHighlighter.TYPE }, keys)
     }
 
     @Test

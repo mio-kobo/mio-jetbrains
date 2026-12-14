@@ -1,5 +1,6 @@
 package com.exmikupro.mio.completion
 
+import com.exmikupro.mio.lexer.MioLexer
 import com.exmikupro.mio.MioLanguage
 import com.exmikupro.mio.semantic.MioProjectModel
 import com.exmikupro.mio.semantic.MioSymbol
@@ -49,7 +50,7 @@ class MioCompletionContributor : CompletionContributor() {
 
             val statementContext = isStatementContext(file.text, offset)
             val words = buildList {
-                addAll(BUILTIN_TYPES)
+                addAll(MioLexer.BUILTIN_TYPES)
                 addAll(VALUES)
                 if (statementContext) addAll(STATEMENT_KEYWORDS) else addAll(EXPRESSION_KEYWORDS)
             }
@@ -138,10 +139,6 @@ class MioCompletionContributor : CompletionContributor() {
             "yobu", "kata", "sentaku", "awase", "baai", "koukai", "teisu", "yuzuru",
         )
         private val EXPRESSION_KEYWORDS = listOf("waza", "moshi", "awase", "baai", "kaesu", "yuzuru")
-        private val BUILTIN_TYPES = listOf(
-            "int8", "int16", "int32", "int64", "rune", "uint8", "uint16", "uint32",
-            "float32", "float64", "bool", "string", "unit", "Map", "Number", "Integer", "Signed", "Float",
-        )
         private val VALUES = listOf("hai", "iie", "mu")
         private val TYPE_KINDS = setOf(MioSymbolKind.STRUCT, MioSymbolKind.ENUM)
         private val VALUE_KINDS = setOf(MioSymbolKind.VARIABLE, MioSymbolKind.PARAMETER, MioSymbolKind.CONSTANT)

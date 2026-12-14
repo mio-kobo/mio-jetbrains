@@ -9,6 +9,7 @@ import com.intellij.execution.process.ProcessEvent
 import com.intellij.execution.process.ProcessOutputTypes
 import com.intellij.execution.runners.ExecutionEnvironmentBuilder
 import com.intellij.openapi.util.Key
+import com.intellij.openapi.util.SystemInfoRt
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import org.jdom.Element
 import java.nio.file.Files
@@ -21,6 +22,24 @@ class MioRunConfigurationTest : BasePlatformTestCase() {
 
         val programFile = myFixture.configureByText(MioFileType.INSTANCE, "chant(1);")
         assertNotNull(contributor.getInfo(programFile.findElementAt(0)!!))
+    }
+
+    fun testGutterMarkerTargetsTestDeclarations() {
+        val contributor = MioRunLineMarkerContributor()
+        val file = myFixture.configureByText("math_test.mio", "waza test_add() -> unit { kaesu; }")
+        assertNotNull(contributor.getInfo(file.findElementAt(0)!!))
+    }
+
+    fun testPassesProgramArgumentsAfterSeparator() {
+        if (SystemInfoRt.isWindows) return
+        val output = runNativeCli("main.mio", """--name "Mio 用户" """.trim())
+        assertEquals(listOf("--", "--name", "Mio 用户"), output.lines())
+    }
+
+    fun testRunsTestFileAsItsContainingPackage() {
+        if (SystemInfoRt.isWindows) return
+        val output = runNativeCli("math_test.mio", "")
+        assertEquals("test", output)
     }
 
     fun testPersistsUnicodeAndSpacePaths() {
@@ -131,6 +150,53 @@ class MioRunConfigurationTest : BasePlatformTestCase() {
             assertTrue(stdout.toString().lineSequence().any { it.trim() == bunko.toString() })
         } finally {
             settings.bunkoPath = ""
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    private fun runNativeCli(fileName: String, arguments: String): String {
+        val directory = Files.createTempDirectory("mio-native-run-")
+        try {
+            val source = Files.writeString(directory.resolve(fileName), "chant(1);")
+            val executable = Files.writeString(directory.resolve("mio"), """
+                #!/bin/sh
+                case "${'$'}1" in
+                  version) echo 'mio v2.2.0-dev (pure Mio Native AOT; development candidate)' ;;
+                  check)
+                    grep -q '@' "${'$'}4" || exit 1
+                    echo '{"code":"E0001","severity":"error","message":"probe"}' >&2
+                    exit 1 ;;
+                  run)
+                    if [ "${'$'}2" != '$source' ]; then
+                        [ "${'$'}#" -eq 2 ] || [ "${'$'}3" = -- ]; exit
+                    fi
+                    shift 2
+                    printf '%s\n' "${'$'}@" ;;
+                  test)
+                    [ "${'$'}#" -eq 2 ] && [ "${'$'}2" = '$directory' ] || exit 2
+                    echo test ;;
+                  *) exit 2 ;;
+                esac
+            """.trimIndent())
+            assertTrue(executable.toFile().setExecutable(true))
+            val configuration = configuration().apply {
+                targetPath = source.toString()
+                executablePath = executable.toString()
+                programArguments = arguments
+            }
+            val environment = ExecutionEnvironmentBuilder.create(DefaultRunExecutor.getRunExecutorInstance(), configuration).build()
+            val handler = MioCommandLineState(environment, configuration).startProcess()
+            val stdout = StringBuilder()
+            handler.addProcessListener(object : ProcessAdapter() {
+                override fun onTextAvailable(event: ProcessEvent, outputType: Key<*>) {
+                    if (outputType == ProcessOutputTypes.STDOUT) stdout.append(event.text)
+                }
+            })
+            handler.startNotify()
+            assertTrue(handler.waitFor(5_000))
+            assertEquals(0, handler.exitCode)
+            return stdout.toString().trim()
+        } finally {
             directory.toFile().deleteRecursively()
         }
     }

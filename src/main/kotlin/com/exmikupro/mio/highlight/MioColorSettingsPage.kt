@@ -28,6 +28,8 @@ class MioColorSettingsPage : ColorSettingsPage {
         kaku greeting = "こんにちは, Mio!";
         kaku symbol: rune = '美';
         kaku result = maximum(20, 22);
+        kaku values: []uint64 = [1, 2];
+        kaku moved = yuzuru values;
         /* hai、mu 和括号在注释中不参与代码解析。 */
     """.trimIndent()
 

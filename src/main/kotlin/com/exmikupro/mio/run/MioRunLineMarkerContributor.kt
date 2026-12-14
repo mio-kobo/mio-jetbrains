@@ -19,7 +19,8 @@ class MioRunLineMarkerContributor : RunLineMarkerContributor() {
     private fun firstExecutableLeaf(file: MioFile): PsiElement? {
         var leaf: PsiElement? = PsiTreeUtil.getDeepestFirst(file)
         while (leaf != null) {
-            if (leaf !is PsiWhiteSpace && leaf !is PsiComment && !insideNonEntryNode(leaf, file)) return leaf
+            if (leaf !is PsiWhiteSpace && leaf !is PsiComment &&
+                (isMioTestFile(file.name) || !insideNonEntryNode(leaf, file))) return leaf
             leaf = PsiTreeUtil.nextLeaf(leaf)
         }
         return null

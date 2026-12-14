@@ -20,6 +20,7 @@ data class MioDiagnostic(
     val helps: List<String>,
     val expected: String,
     val actual: String,
+    val path: String = "",
 ) {
     val primaryLabel: MioDiagnosticLabel?
         get() = labels.firstOrNull { it.primary } ?: labels.firstOrNull()
@@ -56,6 +57,7 @@ object MioDiagnosticJson {
             helps = root.array("helps").mapNotNull { it.asJsonObject.string("message").takeIf(String::isNotEmpty) },
             expected = root.string("expected"),
             actual = root.string("actual"),
+            path = root.string("path"),
         ).takeIf { it.message.isNotBlank() }
     }
 

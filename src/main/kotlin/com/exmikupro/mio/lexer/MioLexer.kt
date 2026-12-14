@@ -185,10 +185,10 @@ class MioLexer : LexerBase() {
             "kata", "sentaku", "awase", "baai", "koukai", "teisu", "yuzuru",
         )
 
-        private val BUILTIN_TYPES = setOf(
+        internal val BUILTIN_TYPES = setOf(
             "int8", "int16", "int32", "int64", "rune",
-            "uint8", "uint16", "uint32", "float32", "float64",
-            "bool", "string", "unit", "Map", "Number", "Integer", "Signed", "Float",
+            "uint8", "uint16", "uint32", "uint64", "float32", "float64",
+            "bool", "string", "unit", "resource", "cptr", "Map", "Number", "Integer", "Signed", "Float",
         )
 
         private val DOUBLE_OPERATORS = setOf("->", "==", "!=", "<=", ">=", "&&", "||")

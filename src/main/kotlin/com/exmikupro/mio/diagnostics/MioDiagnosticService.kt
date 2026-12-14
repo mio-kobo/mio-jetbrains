@@ -22,7 +22,13 @@ import kotlin.io.path.name
 
 @Service(Service.Level.PROJECT)
 class MioDiagnosticService(private val project: Project) : Disposable {
-    private data class CacheKey(val file: String, val source: String, val executable: String, val packageStamp: String)
+    private data class CacheKey(
+        val file: String,
+        val source: String,
+        val executable: String,
+        val packageStamp: String,
+        val bunko: String?,
+    )
     private data class Running(val generation: Long, val process: Process)
 
     private val generations = ConcurrentHashMap<String, AtomicLong>()
@@ -33,7 +39,8 @@ class MioDiagnosticService(private val project: Project) : Disposable {
         val resolution = project.getService(MioCliResolver::class.java).resolve()
         val executable = resolution.executable?.takeIf { resolution.isAvailable }?.absolutePathString()
             ?: return problem(fileKey, stamp, resolution.message)
-        val key = CacheKey(fileKey, source, executable, packageStamp(fileKey))
+        val bunko = MioSdkSelection.bunkoPath(project)?.absolutePathString()
+        val key = CacheKey(fileKey, source, executable, packageStamp(fileKey), bunko)
         val generation = generations.computeIfAbsent(fileKey) { AtomicLong() }.incrementAndGet()
         cache[key]?.let { cached ->
             running.remove(fileKey)?.process?.destroyForcibly()
@@ -49,7 +56,7 @@ class MioDiagnosticService(private val project: Project) : Disposable {
                 .redirectOutput(ProcessBuilder.Redirect.PIPE)
                 .redirectError(ProcessBuilder.Redirect.PIPE)
             project.basePath?.let { java.io.File(it) }?.takeIf { it.isDirectory }?.let(builder::directory)
-            findBunkoRoot(fileKey)?.let { builder.environment()["MIO_BUNKO"] = it.absolutePathString() }
+            MioSdkSelection.configureEnvironment(builder.environment(), bunko)
             val process = builder.start()
             running.put(fileKey, Running(generation, process))?.process?.destroyForcibly()
             val stdout = process.inputStream.bufferedReader(StandardCharsets.UTF_8).readTextAsync()
@@ -67,10 +74,20 @@ class MioDiagnosticService(private val project: Project) : Disposable {
             val result = when (process.exitValue()) {
                 0 -> MioDiagnosticResult(null, null, stamp, generation, fileKey)
                 1 -> MioDiagnosticJson.parse(errorText)?.let {
-                    if (input.isDirectory()) {
-                        problem(fileKey, stamp, "Mio 已发现包错误，但当前 CLI 未标识具体源文件，无法安全映射错误范围。", generation)
+                    val currentSource = tempDirectory.resolve(safeName)
+                    val compilerDirectory = builder.directory()?.toPath() ?: Path.of("").toAbsolutePath()
+                    val isCurrentSource = if (it.path.isBlank()) {
+                        !input.isDirectory()
                     } else {
+                        runCatching {
+                            Files.isSameFile(currentSource, compilerDirectory.resolve(it.path))
+                        }.getOrDefault(false)
+                    }
+                    if (isCurrentSource) {
                         MioDiagnosticResult(it, null, stamp, generation, fileKey)
+                    } else {
+                        val sourceName = it.path.ifBlank { "Mio 源码包" }
+                        problem(fileKey, stamp, "$sourceName: ${it.code} ${it.message}", generation)
                     }
                 } ?: problem(fileKey, stamp, "Mio 返回了无法解析的诊断。", generation)
                 else -> problem(fileKey, stamp, errorText.trim().ifEmpty { "Mio 检查进程异常退出。" }, generation)
@@ -133,18 +150,6 @@ class MioDiagnosticService(private val project: Project) : Disposable {
                     .joinToString("|") { "${it.fileName}:${Files.getLastModifiedTime(it).toMillis()}:${Files.size(it)}" }
             }
         }.getOrDefault("")
-    }
-
-    private fun findBunkoRoot(fileKey: String): Path? {
-        MioSdkSelection.bunkoPath(project)?.let { return it }
-        System.getenv("MIO_BUNKO")?.takeIf(String::isNotBlank)?.let(Path::of)?.takeIf { it.isDirectory() }?.let { return it }
-        var current = runCatching { Path.of(fileKey).toAbsolutePath().parent }.getOrNull()
-            ?: project.basePath?.let(Path::of)
-        while (current != null) {
-            current.resolve("bunko").takeIf { it.isDirectory() }?.let { return it }
-            current = current.parent
-        }
-        return project.basePath?.let(Path::of)?.resolve("bunko")?.takeIf { it.isDirectory() }
     }
 
     private fun problem(fileKey: String, stamp: Long, message: String, generation: Long = generations.computeIfAbsent(fileKey) { AtomicLong() }.incrementAndGet()) =

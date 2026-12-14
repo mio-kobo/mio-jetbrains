@@ -23,7 +23,7 @@ class MioRunSettingsEditor(private val project: Project) : SettingsEditor<MioRun
         targetField.addBrowseFolderListener(
             project,
             FileChooserDescriptorFactory.createSingleFileOrFolderDescriptor()
-                .withTitle("选择 Mio 文件或包目录"),
+                .withTitle("选择 Mio 文件、包目录或 _test.mio 文件"),
         )
         executableField.addBrowseFolderListener(
             project,
@@ -36,7 +36,7 @@ class MioRunSettingsEditor(private val project: Project) : SettingsEditor<MioRun
         addRow(0, "运行目标：", targetField)
         addRow(1, "Mio CLI：", executableField)
         addRow(2, "工作目录：", workingDirectoryField)
-        addRow(3, "程序参数：", argumentsField)
+        addRow(3, "程序参数（仅 run）：", argumentsField)
     }
 
     override fun resetEditorFrom(configuration: MioRunConfiguration) {

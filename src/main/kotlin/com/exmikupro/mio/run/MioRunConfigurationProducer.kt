@@ -23,7 +23,8 @@ class MioRunConfigurationProducer : RunConfigurationProducer<MioRunConfiguration
         val target = target(context.psiLocation) ?: return false
         configuration.targetPath = target.toString()
         configuration.workingDirectory = if (Files.isDirectory(target)) target.toString() else target.parent?.toString().orEmpty()
-        configuration.name = "Mio: ${target.fileName}"
+        val kind = if (isMioTestFile(target.fileName.toString()) && !Files.isDirectory(target)) "Mio Test" else "Mio"
+        configuration.name = "$kind: ${target.fileName}"
         sourceElement.set(context.psiLocation)
         return true
     }

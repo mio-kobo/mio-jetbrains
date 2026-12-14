@@ -29,6 +29,8 @@ data class MioCliResolution(
     val problem: MioCliProblem? = null,
     val message: String = "",
     val supportsProgramArguments: Boolean = false,
+    val requiresProgramArgumentSeparator: Boolean = true,
+    val hasEmbeddedBunko: Boolean = false,
 ) {
     val isAvailable: Boolean
         get() = executable != null && problem == null
@@ -177,8 +179,8 @@ object MioBinaryCompatibility {
     }
 
     private fun normalizeOs(value: String): String = when {
-        value.contains("win", ignoreCase = true) -> "Windows"
         value.contains("mac", ignoreCase = true) || value.contains("darwin", ignoreCase = true) -> "macOS"
+        value.contains("win", ignoreCase = true) -> "Windows"
         else -> "Linux"
     }
 

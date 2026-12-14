@@ -55,4 +55,11 @@
                 language="Mio"
                 implementationClass="com.exmikupro.mio.run.MioRunLineMarkerContributor"/>
     </extensions>
+    <actions>
+        <action id="Mio.FormatFile" class="com.exmikupro.mio.editor.MioFormatAction"
+                text="Format Mio File" description="Format the current Mio file with the Mio CLI">
+            <add-to-group group-id="CodeMenu" anchor="last"/>
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+        </action>
+    </actions>
 </idea-plugin>

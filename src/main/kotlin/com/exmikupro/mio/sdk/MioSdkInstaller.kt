@@ -16,7 +16,6 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.GZIPInputStream
 import java.util.zip.ZipInputStream
-import kotlin.io.path.absolutePathString
 
 class MioSdkInstallException(message: String) : Exception(message)
 
@@ -33,6 +32,8 @@ class MioSdkInstaller(
 ) {
     fun install(request: MioSdkInstallRequest, indicator: ProgressIndicator? = null): MioSdk {
         require(request.asset.url.startsWith("https://")) { "只允许通过 HTTPS 下载 Mio SDK。" }
+        require(request.asset.name.isNotBlank() && request.asset.name == Path.of(request.asset.name).fileName?.toString() &&
+            '\\' !in request.asset.name && request.asset.name !in setOf(".", "..")) { "SDK 归档文件名无效。" }
         val root = request.installRoot.toAbsolutePath().normalize()
         val target = root.resolve(safeDirectoryName(request.release.tag))
         if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) throw MioSdkInstallException("Mio SDK 已安装：$target")
@@ -85,15 +86,7 @@ class MioSdkInstaller(
             }
             val executableRelative = extracted.relativize(executable)
             moveAtomically(staging, target)
-            return MioSdk(
-                name = "Mio ${resolution.version}",
-                version = resolution.version,
-                executablePath = target.resolve(executableRelative).absolutePathString(),
-                platform = request.platform.displayName,
-                validation = "CLI 可用；Bunko 未配置",
-                supportsJsonDiagnostics = true,
-                supportsRun = true,
-            )
+            return MioSdk.fromProbe(resolution, target.resolve(executableRelative), request.platform.displayName)
         } finally {
             work.toFile().deleteRecursively()
         }

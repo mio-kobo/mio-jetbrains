@@ -23,18 +23,11 @@ object MioSdkUi {
             {
                 val result = MioSdkExecutableProbe.inspect(file.toNioPath())
                 if (!result.isAvailable) error = result.message else {
-                    val path = result.executable!!
-                    sdk = MioSdkRegistry.getInstance().add(
-                        MioSdk(
-                            name = "Mio ${result.version}",
-                            version = result.version,
-                            executablePath = path.toString(),
-                            platform = MioHostPlatform.current()?.displayName.orEmpty(),
-                            validation = "JSON 诊断与 run 可用；Bunko 未配置",
-                            supportsJsonDiagnostics = true,
-                            supportsRun = true,
-                        ),
-                    )
+                    val path = checkNotNull(result.executable)
+                    val registry = MioSdkRegistry.getInstance()
+                    val existing = registry.findByExecutable(path)
+                    val verified = MioSdk.fromProbe(result, path, MioHostPlatform.current()?.displayName.orEmpty(), existing)
+                    sdk = if (existing == null) registry.add(verified) else verified.also(registry::update)
                 }
             },
             "验证 Mio SDK",

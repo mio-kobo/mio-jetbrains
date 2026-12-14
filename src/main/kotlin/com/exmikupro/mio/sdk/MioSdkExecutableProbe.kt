@@ -8,6 +8,7 @@ import com.intellij.openapi.util.SystemInfoRt
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.absolutePathString
@@ -25,7 +26,9 @@ object MioSdkExecutableProbe {
             return failure(normalized, MioCliProblem.INCOMPATIBLE, "Mio CLI 与当前平台不兼容：$it")
         }
         val version = run(normalized, listOf("version"))
-        if (version == null || version.exitCode != 0 || !version.stdout.trim().startsWith("Mio ")) {
+            ?.takeIf { it.exitCode == 0 }
+            ?.let { VERSION_BANNER.matchEntire(it.stdout.trim())?.groupValues?.get(1) }
+        if (version == null) {
             return failure(normalized, MioCliProblem.VERSION_UNAVAILABLE, "该文件不是可识别的 Mio CLI，无法读取版本信息。")
         }
         val directory = Files.createTempDirectory("mio-ide-sdk-probe-")
@@ -41,11 +44,16 @@ object MioSdkExecutableProbe {
                 if (run == null || run.exitCode != 0) {
                     failure(normalized, MioCliProblem.RUN_UNSUPPORTED, "Mio CLI 不支持运行源码。")
                 } else {
-                    val arguments = run(normalized, listOf("run", source.absolutePathString(), "mio-ide-argument-probe"))
+                    val runArguments = listOf("run", source.absolutePathString())
+                    val acceptsSeparator = run(normalized, runArguments + listOf("--", ARGUMENT_PROBE))?.exitCode == 0
+                    val acceptsLegacyArguments = !acceptsSeparator &&
+                        run(normalized, runArguments + ARGUMENT_PROBE)?.exitCode == 0
                     MioCliResolution(
                         normalized,
-                        version.stdout.trim().removePrefix("Mio "),
-                        supportsProgramArguments = arguments?.exitCode == 0,
+                        version,
+                        supportsProgramArguments = acceptsSeparator || acceptsLegacyArguments,
+                        requiresProgramArgumentSeparator = acceptsSeparator,
+                        hasEmbeddedBunko = hasEmbeddedBunko(normalized, source),
                     )
                 }
             }
@@ -54,11 +62,29 @@ object MioSdkExecutableProbe {
         }
     }
 
-    private fun run(path: Path, arguments: List<String>): CommandResult? = runCatching {
-        val process = ProcessBuilder(listOf(path.absolutePathString()) + arguments)
+    private fun hasEmbeddedBunko(path: Path, source: Path): Boolean = runCatching {
+        Files.writeString(source, """yobu "kiso/math";""", StandardCharsets.UTF_8)
+        val executable = path.toRealPath()
+        // A Core CLI can also pass this check if ../bunko is present. Isolate the
+        // executable from that tree when it could affect the result.
+        val probe = if (Files.isDirectory(executable.parent.resolve("../bunko"))) {
+            val bin = Files.createDirectory(source.parent.resolve("bin"))
+            Files.copy(executable, bin.resolve(executable.fileName), StandardCopyOption.COPY_ATTRIBUTES)
+        } else {
+            executable
+        }
+        run(probe, listOf("check", "--format=json", "--color=never", source.absolutePathString()), source.parent)
+            ?.exitCode == 0
+    }.getOrDefault(false)
+
+    private fun run(path: Path, arguments: List<String>, directory: Path? = null): CommandResult? = runCatching {
+        val builder = ProcessBuilder(listOf(path.absolutePathString()) + arguments)
+            .directory(directory?.toFile())
             .redirectOutput(ProcessBuilder.Redirect.PIPE)
             .redirectError(ProcessBuilder.Redirect.PIPE)
-            .start()
+        MioSdkSelection.configureEnvironment(builder.environment(), null)
+        val process = builder.start()
+        process.outputStream.close()
         val stdout = CompletableFuture.supplyAsync { process.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() } }
         val stderr = CompletableFuture.supplyAsync { process.errorStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() } }
         if (!process.waitFor(5, TimeUnit.SECONDS)) {
@@ -72,4 +98,9 @@ object MioSdkExecutableProbe {
         MioCliResolution(path, problem = problem, message = message)
 
     private data class CommandResult(val exitCode: Int, val stdout: String, val stderr: String)
+
+    private const val ARGUMENT_PROBE = "mio-ide-argument-probe"
+    private val VERSION_BANNER = Regex(
+        """(?:mio v|Mio v?)([0-9]+(?:\.[0-9]+){2}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)(?:[ \t]+[^\r\n]+)?""",
+    )
 }

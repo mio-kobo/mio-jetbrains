@@ -131,7 +131,7 @@ class MioSettingsConfigurable(private val project: Project) : Configurable {
                     return@addActionListener
                 }
                 sdk.bunkoPath = selected.path
-                sdk.validation = "JSON 诊断、run 与 Bunko 可用"
+                if (!sdk.hasEmbeddedBunko) sdk.validation = "CLI 与外置 Bunko 可用"
                 MioSdkRegistry.getInstance().update(sdk)
                 refreshSdks(sdk.id)
             }

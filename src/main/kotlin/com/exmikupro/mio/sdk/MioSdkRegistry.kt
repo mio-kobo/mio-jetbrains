@@ -1,5 +1,6 @@
 package com.exmikupro.mio.sdk
 
+import com.exmikupro.mio.cli.MioCliResolution
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.PersistentStateComponent
 import com.intellij.openapi.components.Service
@@ -19,7 +20,29 @@ data class MioSdk(
     var validation: String = "尚未验证",
     var supportsJsonDiagnostics: Boolean = false,
     var supportsRun: Boolean = false,
-)
+    var hasEmbeddedBunko: Boolean = false,
+) {
+    companion object {
+        fun fromProbe(resolution: MioCliResolution, executable: Path, platform: String, existing: MioSdk? = null): MioSdk {
+            val sdk = existing ?: MioSdk(name = "Mio ${resolution.version}")
+            return sdk.copy(
+                version = resolution.version,
+                executablePath = executable.toString(),
+                platform = platform,
+                validation = when {
+                    resolution.hasEmbeddedBunko -> "CLI 与内嵌 Bunko 可用"
+                    MioBunkoValidator.configuredRoot(sdk.bunkoPath) != null -> "CLI 与外置 Bunko 可用"
+                    executable.parent?.resolve("../bunko")?.let { MioBunkoValidator.problem(it) == null } == true ->
+                        "CLI 与随附 Bunko 可用"
+                    else -> "CLI 可用，Bunko 未配置"
+                },
+                supportsJsonDiagnostics = true,
+                supportsRun = true,
+                hasEmbeddedBunko = resolution.hasEmbeddedBunko,
+            )
+        }
+    }
+}
 
 @Service(Service.Level.APP)
 @State(name = "MioSdkRegistry", storages = [Storage("mioSdks.xml")])

@@ -22,11 +22,13 @@ class MioSdkInstallerTest {
         try {
             val archive = zipOf("mio" to "binary", "README.md" to "Mio")
             val request = request(root, archive)
-            val installer = MioSdkInstaller(BytesTransport(archive)) { MioCliResolution(it, "1.2.3") }
+            val installer = MioSdkInstaller(BytesTransport(archive)) { MioCliResolution(it, "1.2.3", hasEmbeddedBunko = true) }
 
             val sdk = installer.install(request)
 
             assertEquals("1.2.3", sdk.version)
+            assertTrue(sdk.hasEmbeddedBunko)
+            assertEquals("CLI 与内嵌 Bunko 可用", sdk.validation)
             assertTrue(Files.isRegularFile(root.resolve("v1.2.3/mio")))
             assertFalse(Files.list(root).use { it.anyMatch { path -> path.fileName.toString().startsWith(".mio-install-") } })
         } finally {

@@ -17,6 +17,7 @@ import com.intellij.execution.process.OSProcessHandler
 import com.intellij.execution.process.ProcessHandler
 import com.intellij.execution.runners.ExecutionEnvironment
 import com.intellij.openapi.project.Project
+import com.intellij.util.EnvironmentUtil
 import com.intellij.util.execution.ParametersListUtil
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -32,7 +33,7 @@ class MioRunConfigurationOptions : RunConfigurationOptions() {
 class MioRunConfigurationType : ConfigurationTypeBase(
     ID,
     "Mio",
-    "运行 Mio 文件或包目录",
+    "运行 Mio 文件、包目录或测试",
     MioIcons.FILE,
 ) {
     init {
@@ -89,10 +90,14 @@ class MioRunConfiguration(
     override fun getConfigurationEditor() = MioRunSettingsEditor(project)
 
     override fun checkConfiguration() {
-        val target = path(targetPath, "请选择要运行的 Mio 文件或包目录。")
+        if (targetPath.isBlank()) throw RuntimeConfigurationError("请选择要运行的 Mio 文件或包目录。")
+        val target = path(targetPath, "Mio 运行目标路径无效。")
         if (!Files.exists(target)) throw RuntimeConfigurationError("运行目标不存在：$target")
-        if (Files.isRegularFile(target) && !target.fileName.toString().endsWith(".mio")) {
+        if (!Files.isDirectory(target) && (!Files.isRegularFile(target) || !target.fileName.toString().endsWith(".mio"))) {
             throw RuntimeConfigurationError("运行目标必须是 .mio 文件或目录。")
+        }
+        if (isMioTestFile(target.fileName?.toString().orEmpty()) && !Files.isDirectory(target) && programArguments.isNotBlank()) {
+            throw RuntimeConfigurationError("Mio 测试使用包目录作为目标，不接受程序参数。")
         }
         if (workingDirectory.isNotBlank()) {
             val directory = path(workingDirectory, "工作目录路径无效。")
@@ -121,22 +126,33 @@ class MioCommandLineState(
         val resolution = configuration.project.getService(MioCliResolver::class.java).resolve(configuration.executablePath)
         val executable = resolution.executable?.takeIf { resolution.isAvailable }
             ?: throw ExecutionException(resolution.message)
-        if (configuration.programArguments.isNotBlank() && !resolution.supportsProgramArguments) {
+        val target = Path.of(configuration.targetPath).toAbsolutePath().normalize()
+        val test = isMioTestFile(target.fileName?.toString().orEmpty()) && !Files.isDirectory(target)
+        val arguments = ParametersListUtil.parse(configuration.programArguments)
+        if (test && arguments.isNotEmpty()) {
+            throw ExecutionException("Mio 测试使用包目录作为目标，不接受程序参数。")
+        }
+        if (arguments.isNotEmpty() && !resolution.supportsProgramArguments) {
             throw ExecutionException("当前 Mio CLI 不支持程序参数，请清空参数或更新 CLI。")
         }
-        val target = Path.of(configuration.targetPath).toAbsolutePath().normalize()
         val workingDirectory = configuration.workingDirectory.takeIf(String::isNotBlank)
             ?: if (Files.isDirectory(target)) target.toString() else target.parent?.toString()
             ?: configuration.project.basePath
+        val environment = EnvironmentUtil.getEnvironmentMap().toMutableMap()
+        MioSdkSelection.configureEnvironment(configuration.project, environment)
         val commandLine = GeneralCommandLine()
             .withExePath(executable.toString())
             .withWorkDirectory(workingDirectory)
             .withCharset(StandardCharsets.UTF_8)
-            .withParameters("run", target.toString())
-        MioSdkSelection.bunkoPath(configuration.project)?.let { commandLine.withEnvironment("MIO_BUNKO", it.toString()) }
-        if (configuration.programArguments.isNotBlank()) {
-            commandLine.addParameters(ParametersListUtil.parse(configuration.programArguments))
+            .withParentEnvironmentType(GeneralCommandLine.ParentEnvironmentType.NONE)
+            .withEnvironment(environment)
+            .withParameters(if (test) "test" else "run", (if (test) target.parent else target).toString())
+        if (arguments.isNotEmpty()) {
+            if (resolution.requiresProgramArgumentSeparator) commandLine.addParameter("--")
+            commandLine.addParameters(arguments)
         }
         return OSProcessHandler(commandLine).also { it.setShouldDestroyProcessRecursively(true) }
     }
 }
+
+internal fun isMioTestFile(fileName: String): Boolean = fileName.endsWith("_test.mio")

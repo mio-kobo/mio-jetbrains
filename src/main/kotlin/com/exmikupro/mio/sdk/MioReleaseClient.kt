@@ -20,11 +20,8 @@ data class MioRelease(
 )
 
 data class MioHostPlatform(val os: String, val arch: String) {
-    val assetSuffix: String
-        get() = when (os) {
-            "windows" -> "_${os}_${arch}.zip"
-            else -> "_${os}_${arch}.tar.gz"
-        }
+    val archiveExtension: String
+        get() = if (os == "windows") "zip" else "tar.gz"
 
     val displayName: String
         get() = "$os/$arch"
@@ -45,7 +42,6 @@ data class MioHostPlatform(val os: String, val arch: String) {
                 "arm64", "aarch64" -> "arm64"
                 else -> return null
             }
-            if (os == "windows" && arch != "amd64") return null
             return MioHostPlatform(os, arch)
         }
     }
@@ -100,10 +96,28 @@ class MioReleaseClient(private val transport: MioReleaseTransport = JetBrainsMio
         }
     }
 
-    fun assetFor(release: MioRelease, platform: MioHostPlatform): MioReleaseAsset? =
-        release.assets.singleOrNull { it.name.endsWith(platform.assetSuffix) }
+    fun assetFor(release: MioRelease, platform: MioHostPlatform): MioReleaseAsset? {
+        val target = "${platform.os}[-_]${platform.arch}"
+        val extension = Regex.escape(platform.archiveExtension)
+        val archive = Regex(
+            """^.+?[-_](?:(full|core)[-_]${target}|${target}(?:[-_](full|core))?)\.${extension}$""",
+            RegexOption.IGNORE_CASE,
+        )
+        return release.assets.mapNotNull { asset ->
+            val match = archive.matchEntire(asset.name) ?: return@mapNotNull null
+            val flavor = match.groupValues[1].ifEmpty { match.groupValues[2] }
+                .ifEmpty { FLAVOR_PREFIX.find(asset.name)?.groupValues?.get(1).orEmpty() }
+            val priority = when (flavor.lowercase()) {
+                "full" -> 0
+                "core" -> 2
+                else -> 1
+            }
+            asset to priority
+        }.minByOrNull { it.second }?.first
+    }
 
     companion object {
+        private val FLAVOR_PREFIX = Regex("""^mio[-_](full|core)[-_]""", RegexOption.IGNORE_CASE)
         const val RELEASES_URL = "https://api.github.com/repos/mio-kobo/mio/releases"
     }
 }

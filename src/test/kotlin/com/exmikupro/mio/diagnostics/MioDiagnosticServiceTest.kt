@@ -19,6 +19,7 @@ class MioDiagnosticServiceTest : BasePlatformTestCase() {
                   echo '{"code":"E0001","severity":"error","message":"探测","labels":[]}' >&2
                   exit 1
                 fi
+                if grep -q 'yobu "kiso/math";' "${'$'}4"; then exit 1; fi
                 echo run >> '${counter.toAbsolutePath()}'
                 echo '{"code":"E0101","severity":"error","message":"缺少 '\'';'\''","labels":[{"span":{"start":{"offset":5,"line":1,"column":6},"end":{"offset":5,"line":1,"column":6}},"primary":true}],"helps":[{"message":"请在此处添加 '\'';'\''"}]}' >&2
                 exit 1
@@ -64,7 +65,10 @@ class MioDiagnosticServiceTest : BasePlatformTestCase() {
                   exit 1
                 fi
                 test -d "${'$'}4" && test -f "${'$'}4/helper.mio" && grep -q unsaved "${'$'}4/main.mio" || exit 9
-                exit 0
+                filename=main.mio
+                if grep -q other "${'$'}4/main.mio"; then filename=helper.mio; fi
+                echo "{\"code\":\"E0301\",\"severity\":\"error\",\"message\":\"包内类型错误\",\"path\":\"${'$'}4/${'$'}filename\",\"location\":{\"offset\":0,\"line\":1,\"column\":1}}" >&2
+                exit 1
             """.trimIndent(),
         )
         command.toFile().setExecutable(true)
@@ -74,7 +78,10 @@ class MioDiagnosticServiceTest : BasePlatformTestCase() {
             settings.executablePath = command.toString()
             val result = service.check(current.toString(), current.fileName.toString(), "unsaved", 3)
             assertNull(result.problem)
-            assertNull(result.diagnostic)
+            assertEquals("E0301", result.diagnostic?.code)
+            val siblingResult = service.check(current.toString(), current.fileName.toString(), "unsaved other", 4)
+            assertNull(siblingResult.diagnostic)
+            assertTrue(siblingResult.problem.orEmpty().contains("helper.mio"))
             assertEquals("saved", Files.readString(current))
             assertEquals("sibling", Files.readString(sibling))
         } finally {

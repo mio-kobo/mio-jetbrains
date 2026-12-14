@@ -10,14 +10,14 @@
   <a href="https://github.com/mio-kobo/mio/blob/Mio-2/docs/LANGUAGE.md">语言文档</a>
 </p>
 
-Mio - Programming Language Tools 提供 IntelliJ IDEA 和 GoLand 的 `.mio` 文件编辑、语言分析与运行支持。当前插件版本为 **`0.6.1`**，目标平台为 **IntelliJ IDEA 2025.3 / GoLand 2025.3**；基于通用 IntelliJ Platform API，不依赖 GoLand 私有 API、Go 插件或 Java 插件。
+Mio - Programming Language Tools 提供 IntelliJ IDEA 和 GoLand 的 `.mio` 文件编辑、语言分析与运行支持。当前插件版本为 **`0.7.0`**，目标平台为 **IntelliJ IDEA 2025.3 / GoLand 2025.3**；基于通用 IntelliJ Platform API，不依赖 GoLand 私有 API、Go 插件或 Java 插件。
 
 > 上图为 Mio 与 Mochi 的插件宣传插画。点击图片可查看原始 PNG。它是项目角色美术素材，使用与再分发授权应与代码许可分别确认。
 
 ## 功能
 
 - 将 `*.mio` 识别为 Mio 源文件，并显示 Mio 文件图标。
-- 高亮 V0.5 已启用的关键字、内置类型、布尔值、`mu`、数字、字符串、rune、注释、运算符、括号和分隔符。
+- 高亮 Mio 2.2 自举版的关键字、内置类型、布尔值、`mu`、数字、字符串、rune、注释、运算符、括号和分隔符。
 - 支持 `//` 行注释和 `/* ... */` 块注释，兼容 IDE 的注释快捷键。
 - 支持 `()`、`[]`、`{}` 括号匹配。
 - 提供 Mio 配色设置页，并继承 JetBrains 默认语法颜色以适配深色和浅色主题。
@@ -36,7 +36,8 @@ Mio - Programming Language Tools 提供 IntelliJ IDEA 和 GoLand 的 `.mio` 文�
 - 错误悬停说明包含诊断编号、标签、期望/实际类型、说明和修复建议。
 - 对缺失分号、右括号等确定性语法错误提供安全的插入 Quick Fix。
 - 编辑期间取消旧检查并丢弃过期结果，同一源码结果会复用，避免阻塞 IDE 或重复运行 CLI。
-- 提供原生 Mio Run Configuration，可运行单个 `.mio` 文件或 Mio 包目录，并配置 CLI、工作目录和程序参数。
+- 使用 **Code | Format Mio File** 或编辑器右键菜单格式化当前文档，支持未保存的编辑内容。
+- 提供原生 Mio Run Configuration，可运行单个 `.mio` 文件或 Mio 包目录，并配置 CLI、工作目录和程序参数。从 `*_test.mio` 文件可运行所在包的测试。
 - 在编辑器装订区域及运行上下文菜单提供当前 Mio 文件的运行入口；运行输出、错误、退出状态和停止操作使用 IDE 标准 Run 工具窗口。
 - 在 New Project 页面提供唯一的 Mio 入口，可选择已安装 SDK、暂不配置 SDK，并生成可直接运行的 `main.mio`。
 - 全局维护 Mio SDK 列表，并允许每个项目独立选择 SDK 与 Bunko 标准库。
@@ -46,11 +47,11 @@ Mio - Programming Language Tools 提供 IntelliJ IDEA 和 GoLand 的 `.mio` 文�
 
 在 **Settings | Languages & Frameworks | Mio SDK** 中可以查看已安装 SDK、添加本地 CLI、从 GitHub Releases 下载、配置 SDK 的 Bunko 路径，并为当前项目选择 SDK。全局 SDK 列表和项目选择分别持久化。Run Configuration 中的显式 CLI 路径具有最高优先级，其次是项目选择的 SDK、v0.5 兼容路径，最后才是 `PATH`。插件不会自动执行项目目录中的同名文件。
 
-GitHub 安装只会在用户明确点击后执行。插件使用 IDE 代理和可取消进度任务，从 `/releases` 读取 Alpha 和稳定版本，按 Windows x64、Linux x64/ARM64、macOS Intel/Apple Silicon 选择资产，验证 GitHub 提供的 SHA-256，拒绝路径穿越、链接和异常解压体积，再实际运行 `mio version`、JSON 诊断与 `run` 探测。安装先写入所选目录内的临时位置，通过后原子转移；不会覆盖已有版本，也不会要求管理员权限。
+GitHub 安装只会在用户明确点击后执行。插件使用 IDE 代理和可取消进度任务，从 `/releases` 读取 Alpha 和稳定版本，按 Windows x64/ARM64、Linux x64/ARM64、macOS Intel/Apple Silicon 选择资产，同一平台优先下载 Full，验证 GitHub 提供的 SHA-256，拒绝路径穿越、链接和异常解压体积，再实际运行 `mio version`，探测 JSON 诊断、`run`、程序参数和内嵌 Bunko。安装先写入所选目录内的临时位置，通过后原子转移；不会覆盖已有版本，也不会要求管理员权限。
 
-早期 Alpha Release 仅包含 CLI 和 README，不包含 Bunko；后续 Release 是否附带 Bunko，以对应版本的实际发布资产为准。未配置 Bunko 时 SDK 会明确显示为部分可用；可以为 SDK 或当前项目选择包含真实 `kiso/math` 源码的 Bunko 根目录。插件不会自动混用与所选 SDK 版本不匹配的仓库分支源码。有效路径会统一通过 `MIO_BUNKO` 供诊断和运行使用，并作为补全与自动导入的索引根。
+Full SDK 自带 Bunko，设置中显示「CLI 与内嵌 Bunko 可用」。Core SDK 可使用可执行文件位置的 `../bunko`，也可在项目或 SDK 设置中指定外置 Bunko。插件只把设置中有效的显式路径作为 `MIO_BUNKO` 传给 CLI。源码级补全、跳转与自动导入使用可访问的外置 Bunko 源码，例如项目的 `bunko/` 或设置中配置的根目录。
 
-检查使用编辑器内存中的最新文本，不要求先保存文件。插件会把当前文件所在目录的普通 `.mio` 文件复制到单次检查专用临时目录，只用内存文本替换当前文件，原始源码不会被写入；如果项目或当前源码的祖先目录中存在 `bunko/`，会通过 `MIO_BUNKO` 传给 CLI。检查完成、取消或项目关闭时会终止对应进程并删除临时目录。
+诊断使用编辑器内存中的最新文本。插件会在临时目录准备当前文件及同目录的普通 `.mio` 文件。自举 CLI 返回源文件路径时，插件只把字节范围映射到对应文档。格式化使用 `mio fmt --stdin --stdin-filepath <file>`，通过一次可撤销的编辑写回结果。格式化期间发生的编辑会保留。
 
 ## 运行配置
 
@@ -61,11 +62,13 @@ GitHub 安装只会在用户明确点击后执行。插件使用 IDE 代理和�
 - 工作目录。
 - 程序参数。
 
-当前仓库内 Mio CLI 尚不接受 `run <target>` 后的程序参数。配置中保留该字段以兼容后续 CLI；检测到当前 CLI 不支持时，插件会在运行前明确报错，不会静默丢弃参数。
+在程序参数栏输入参数本身，例如 `--name "Mio 用户"`。插件为自举 CLI 生成 `mio run <target> -- --name "Mio 用户"`；兼容 CLI 的参数传法由探测结果决定。
 
-插件词法规则以 Mio 当前 V0.5 Lexer 为准。Mio 标识符当前仅接受 ASCII 字母、数字和下划线；Unicode 内容可用于字符串、rune 和注释。数字是十进制整数或带小数点/指数的浮点数。当前关键字包括：
+从 `*_test.mio` 文件的装订区域或上下文菜单运行时，插件调用 `mio test <package-directory>`，执行该文件所在包的测试。测试配置使用所在包作为目标，程序参数栏留空。
 
-`kaku`、`waza`、`moshi`、`sore`、`kaesu`、`aida`、`nukeru`、`tsuzuku`、`yobu`、`kata`、`sentaku`、`awase`、`baai`、`koukai`、`teisu`、`hai`、`iie`、`mu`。
+插件按 Mio 2.2 自举 Lexer 识别以下关键字与字面量：
+
+`kaku`、`waza`、`moshi`、`sore`、`kaesu`、`aida`、`nukeru`、`tsuzuku`、`yobu`、`kata`、`sentaku`、`awase`、`baai`、`koukai`、`teisu`、`yuzuru`、`hai`、`iie`、`mu`。标识符使用 ASCII 字母、数字和下划线，字符串、rune 和注释可以包含 Unicode。
 
 ## 开发环境
 
@@ -119,9 +122,9 @@ IDE 应将文件识别为 Mio，并分别高亮关键字、类型、字符串、
 
 ## 当前不支持
 
-当前开发版尚未提供持久化 StubIndex、安全重命名、完整表达式类型推断、LSP 或 Debugger。字段跳转依赖显式类型或可直接识别的结构体字面量；解析结果不唯一时不会提供猜测式跳转。当前 Mio CLI 每次只返回第一条诊断，且目录输入和导入包错误的 JSON 尚未携带具体成员源文件路径；插件会保留多文件包语义完成检查，但不会把无法确认来源的范围猜测映射到当前编辑器。当前语义模型按 PSI 与 VFS 修改增量失效，Bunko 目录结构和源文件模型分别缓存。早期 Alpha Release 尚不包含 Bunko；插件不会自动下载未经 Release 校验信息覆盖的标准库源码。
+插件目前提供基于 PSI、VFS 和自举 CLI 的语言支持。待实现的功能包括持久化 StubIndex、安全重命名、完整表达式类型推断、LSP 接入和调试器。字段跳转依赖显式类型或可直接识别的结构体字面量。诊断展示 CLI 返回的第一条错误，源码级索引使用本地 Bunko 目录。
 
 
 ## 独立仓库开发与发布
 
-见 [MIGRATION.md](MIGRATION.md)。测试需要真实 CLI，不允许因缺少 Go 跳过 LSP 测试。VS Code 测试 CLI 来自 core-source.json 固定 SHA 的独立临时克隆，构建失败即测试失败。核心仓库现位于 `mio-kobo/mio`；现有 Marketplace 版本与用户设置保持不变。
+见 [MIGRATION.md](MIGRATION.md)。Mio 自举行为以 [Mio-2.2.0 分支的 selfhost 源码](https://github.com/mio-kobo/mio/tree/Mio-2.2.0/selfhost) 为准。

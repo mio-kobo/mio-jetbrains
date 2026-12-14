@@ -23,6 +23,12 @@ class MioSdkSelectionTest : BasePlatformTestCase() {
             assertEquals(sdkBunko, MioSdkSelection.bunkoPath(project))
             settings.bunkoPath = projectBunko.toString()
             assertEquals(projectBunko, MioSdkSelection.bunkoPath(project))
+            val environment = mutableMapOf("PATH" to "bin", "MIO_BUNKO" to "")
+            MioSdkSelection.configureEnvironment(project, environment)
+            assertEquals(projectBunko.toString(), environment["MIO_BUNKO"])
+            settings.bunkoPath = directory.resolve("missing").toString()
+            MioSdkSelection.configureEnvironment(project, environment)
+            assertEquals(mapOf("PATH" to "bin"), environment)
         } finally {
             settings.selectedSdkId = ""
             settings.bunkoPath = ""

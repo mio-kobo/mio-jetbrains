@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "com.exmikupro.mio"
-version = "0.6.1"
+version = "0.7.0"
 
 repositories {
     mavenCentral()
@@ -49,6 +49,7 @@ intellijPlatform {
         """.trimIndent()
 
         changeNotes = """
+            <p>0.7.0: Aligned with the Mio 2.2.0 self-hosted CLI. Added editor formatting, package test runs from test files, native program arguments, embedded Bunko detection, and Full SDK downloads for supported hosts including Windows ARM64.</p>
             <p>0.6.1: Added the Mio plugin logo and refreshed the README artwork.</p>
             <p>0.6.0: Added the Mio new-project wizard, shared SDK registry, per-project SDK and Bunko selection, and verified GitHub Releases installation.</p>
             <p>0.5.0: Added verified Mio CLI discovery, native run configurations, editor run actions, package execution, and package-safe unsaved diagnostics.</p>
