@@ -91,6 +91,12 @@ tasks {
         }
     }
     publishPlugin {
+        doFirst {
+            val currentVersion = project.version.toString()
+            if (currentVersion.contains("-")) {
+                throw GradleException("Internal/prerelease version $currentVersion is for internal evaluation only and must not be published to JetBrains Marketplace.")
+            }
+        }
         // Publish exactly the archive produced and verified by the build job.
         providers.gradleProperty("releaseArchive").orNull?.let {
             archiveFiles.setFrom(file(it))
