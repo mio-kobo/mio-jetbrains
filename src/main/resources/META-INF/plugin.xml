@@ -10,6 +10,10 @@
                   fieldName="INSTANCE" extensions="mttd"/>
         <fileType name="Mochi" implementationClass="com.exmikupro.mio.MioMochiFileType"
                   fieldName="INSTANCE" extensions="mochi"/>
+        <fileType name="Shio Log" implementationClass="com.exmikupro.mio.MioShioLogFileType"
+                  fieldName="INSTANCE" extensions="shio_log"/>
+        <fileType name="Mio Interface" implementationClass="com.exmikupro.mio.MioInterfaceFileType"
+                  fieldName="INSTANCE" extensions="mioi"/>
         <formattingService implementation="com.exmikupro.mio.editor.MioFormattingService"/>
         <notificationGroup id="Mio Formatting" displayType="BALLOON"/>
         <lang.namesValidator language="Mio" implementationClass="com.exmikupro.mio.navigation.MioNamesValidator"/>

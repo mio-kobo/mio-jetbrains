@@ -25,3 +25,27 @@ class MioMochiFileType private constructor() : FileType {
         @JvmField val INSTANCE = MioMochiFileType()
     }
 }
+
+class MioShioLogFileType private constructor() : FileType {
+    override fun getName() = "Shio Log"
+    override fun getDescription() = "Shio incremental build ledger"
+    override fun getDefaultExtension() = "shio_log"
+    override fun getIcon() = MioIcons.SHIO
+    override fun isBinary() = false
+
+    companion object {
+        @JvmField val INSTANCE = MioShioLogFileType()
+    }
+}
+
+class MioInterfaceFileType private constructor() : FileType {
+    override fun getName() = "Mio Interface"
+    override fun getDescription() = "Mio compiled module interface digest"
+    override fun getDefaultExtension() = "mioi"
+    override fun getIcon() = MioIcons.MIOI
+    override fun isBinary() = true
+
+    companion object {
+        @JvmField val INSTANCE = MioInterfaceFileType()
+    }
+}
