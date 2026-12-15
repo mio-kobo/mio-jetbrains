@@ -48,24 +48,23 @@ Mio - Programming Language Tools 提供 IntelliJ IDEA 和 GoLand 的 `.mio` 文�
 
 GitHub 安装只会在用户明确点击后执行。插件使用 IDE 代理和可取消进度任务，从 `/releases` 读取 Alpha 和稳定版本，按 Windows x64、Linux x64/ARM64、macOS Intel/Apple Silicon 选择资产，验证 GitHub 提供的 SHA-256，拒绝路径穿越、链接和异常解压体积，再实际运行 `mio version`、JSON 诊断与 `run` 探测。安装先写入所选目录内的临时位置，通过后原子转移；不会覆盖已有版本，也不会要求管理员权限。
 
-早期 Alpha Release 仅包含 CLI 和 README，不包含 Bunko；后续 Release 是否附带 Bunko，以对应版本的实际发布资产为准。未配置 Bunko 时 SDK 会明确显示为部分可用；可以为 SDK 或当前项目选择包含真实 `kiso/math` 源码的 Bunko 根目录。插件不会自动混用与所选 SDK 版本不匹配的仓库分支源码。有效路径会统一通过 `MIO_BUNKO` 供诊断和运行使用，并作为补全与自动导入的索引根。
+早期 Alpha Release 仅包含 CLI 和 README，不包含 Bunko；后续 Release 是否附带 Bunko，以对应版本的实际发布资产为准。未配置 Bunko 时 SDK 会明确显示为部分可用；可以为 SDK 或当前项目选择包含真实 `kiso/math` 源码的 Bunko 根目录。插件不会自动混用与所选 SDK 版本不匹配的仓库分支源码。Bunko 路径用于补全与自动导入，也会传给 CLI。支持新参数的 CLI 会收到 `--bunko-root` 和 IDE 语言对应的 `--lang`。Trace 通过环境变量接收 Bunko 路径。
 
 检查使用编辑器内存中的最新文本，不要求先保存文件。插件会把当前文件所在目录的普通 `.mio` 文件复制到单次检查专用临时目录，只用内存文本替换当前文件，原始源码不会被写入；如果项目或当前源码的祖先目录中存在 `bunko/`，会通过 `MIO_BUNKO` 传给 CLI。检查完成、取消或项目关闭时会终止对应进程并删除临时目录。
 
 ## 运行配置
 
-在 **Run | Edit Configurations...** 中添加 **Mio**，可设置：
+在 **Run | Edit Configurations...** 中添加 **Mio**。运行配置可以指定项目 SDK、目标和工作目录，并切换运行、测试、构建、Mochi 执行或反汇编、Trace 查看。Mio v2.2.0 的程序参数会放在 `--` 之后。
 
-- `.mio` 文件或包含 `.mio` 文件的包目录。
-- 可选的 Mio CLI 路径；留空时沿用项目设置和安全自动发现。
-- 工作目录。
-- 程序参数。
+- 在 `*_test.mio` 中用 `test_*` 函数左侧的装订线图标运行单测，或从包目录运行整包。配置可递归测试子包并设置并发任务数，结果显示在 IDE 测试树中。
+- 构建默认将产物写到工作目录的 `build/`。可指定输出目录、平台、产物格式、动态库与链接参数。可重复的选项接受空格分隔的多个值，含空格的路径请用引号包裹。
+- Flight Recorder 支持文件和内存记录，以及 GC 压力模式。Mio 当前将记录限制在原生 Apple Silicon 构建或运行，将 `--observe` 限制在构建。右键单击 `.mttd` 或 `.mochi` 文件，可从 **Mio** 菜单选择操作。
 
-当前仓库内 Mio CLI 尚不接受 `run <target>` 后的程序参数。配置中保留该字段以兼容后续 CLI；检测到当前 CLI 不支持时，插件会在运行前明确报错，不会静默丢弃参数。
+编辑器支持原生 **Reformat Code**、**Optimize Imports**、折叠、**Structure** 和 **Parameter Info**。Reformat Code 可配置为保存动作，并使用编辑器当时的内容。Rename 适用于引用能在本文件内确认的局部变量、常量和参数。
 
-插件词法规则以 Mio 当前 V0.5 Lexer 为准。Mio 标识符当前仅接受 ASCII 字母、数字和下划线；Unicode 内容可用于字符串、rune 和注释。数字是十进制整数或带小数点/指数的浮点数。当前关键字包括：
+插件词法规则跟随 Mio Lexer。Mio 标识符当前仅接受 ASCII 字母、数字和下划线；Unicode 内容可用于字符串、rune 和注释。数字是十进制整数或带小数点/指数的浮点数。当前关键字包括：
 
-`kaku`、`waza`、`moshi`、`sore`、`kaesu`、`aida`、`nukeru`、`tsuzuku`、`yobu`、`kata`、`sentaku`、`awase`、`baai`、`koukai`、`teisu`、`hai`、`iie`、`mu`。
+`kaku`、`waza`、`moshi`、`sore`、`kaesu`、`aida`、`nukeru`、`tsuzuku`、`yobu`、`kata`、`sentaku`、`awase`、`baai`、`koukai`、`teisu`、`yuzuru`、`hai`、`iie`、`mu`。
 
 ## 开发环境
 
@@ -119,7 +118,7 @@ IDE 应将文件识别为 Mio，并分别高亮关键字、类型、字符串、
 
 ## 当前不支持
 
-当前开发版尚未提供持久化 StubIndex、安全重命名、完整表达式类型推断、LSP 或 Debugger。字段跳转依赖显式类型或可直接识别的结构体字面量；解析结果不唯一时不会提供猜测式跳转。当前 Mio CLI 每次只返回第一条诊断，且目录输入和导入包错误的 JSON 尚未携带具体成员源文件路径；插件会保留多文件包语义完成检查，但不会把无法确认来源的范围猜测映射到当前编辑器。当前语义模型按 PSI 与 VFS 修改增量失效，Bunko 目录结构和源文件模型分别缓存。早期 Alpha Release 尚不包含 Bunko；插件不会自动下载未经 Release 校验信息覆盖的标准库源码。
+当前开发版尚未提供持久化 StubIndex、跨文件重命名、完整表达式类型推断、LSP 客户端或 Debugger。字段跳转依赖显式类型或可直接识别的结构体字面量；解析结果不唯一时不会提供猜测式跳转。当前 Mio CLI 每次只返回第一条诊断，且目录输入和导入包错误的 JSON 尚未携带具体成员源文件路径；插件会保留多文件包语义完成检查，但不会把无法确认来源的范围猜测映射到当前编辑器。当前语义模型按 PSI 与 VFS 修改增量失效，Bunko 目录结构和源文件模型分别缓存。早期 Alpha Release 尚不包含 Bunko；插件不会自动下载未经 Release 校验信息覆盖的标准库源码。
 
 
 ## 独立仓库开发与发布
