@@ -36,10 +36,7 @@ object MioSymbolResolver {
         val file = element.containingFile ?: return null
         val offset = element.textRange.startOffset
         val model = MioProjectModel.getInstance(file.project).model(file)
-        val symbol = model.symbols.asSequence()
-            .flatMap { sequenceOf(it) + it.members.asSequence() }
-            .firstOrNull { it.declarationOffset == offset }
-            ?: return null
+        val symbol = model.declarationAt(offset) ?: return null
         return MioSymbolLocation(symbol, file, MioProjectModel.getInstance(file.project).packageName(file))
     }
 
@@ -50,11 +47,11 @@ object MioSymbolResolver {
         val name = element.text
         val projectModel = MioProjectModel.getInstance(file.project)
         val model = projectModel.model(file)
-        if (model.isInComment(offset) || model.isInString(offset)) return null
+        if (!model.isReady || model.isInComment(offset) || model.isInString(offset)) return null
 
         qualifiedParts(file, offset)?.let { (qualifier, _) ->
             if (qualifier == name) {
-                val visibleQualifier = model.visibleSymbols(offset).firstOrNull { it.name == name }
+                val visibleQualifier = model.visibleSymbol(name, offset)
                 if (visibleQualifier != null) {
                     if (visibleQualifier.scopeStart != 0) {
                         return MioSymbolLocation(visibleQualifier, file, projectModel.packageName(file))
@@ -69,7 +66,7 @@ object MioSymbolResolver {
 
         resolveStructField(file, offset, name, projectModel)?.let { return it }
 
-        val visible = model.visibleSymbols(offset).firstOrNull { it.name == name }
+        val visible = model.visibleSymbol(name, offset)
         if (visible != null) {
             if (visible.scopeStart != 0) return MioSymbolLocation(visible, file, projectModel.packageName(file))
             unique(projectModel.packageSymbolLocations(file).filter { sameDeclaration(it, file, visible) })?.let { return it }
@@ -97,7 +94,7 @@ object MioSymbolResolver {
                 if (owner != null) return memberLocation(owner, member)
             }
         }
-        val local = model.visibleSymbols(offset).firstOrNull { it.name == qualifier }
+        val local = model.visibleSymbol(qualifier, offset)
         if (local?.kind in VALUE_KINDS) {
             val type = local?.type ?: return null
             return resolveType(file, type, projectModel)?.let { memberLocation(it, member) }
@@ -140,10 +137,8 @@ object MioSymbolResolver {
         name: String,
         projectModel: MioProjectModel,
     ): MioSymbolLocation? {
-        val lexemes = projectModel.model(file).lexemes.filterNot {
-            it.type == com.intellij.psi.TokenType.WHITE_SPACE || it.type in setOf(MioTokenTypes.LINE_COMMENT, MioTokenTypes.BLOCK_COMMENT)
-        }
-        val current = lexemes.indexOfFirst { it.start == offset }
+        val lexemes = projectModel.model(file).significantLexemes
+        val current = lexemes.binarySearchBy(offset) { it.start }
         if (current < 0 || lexemes.getOrNull(current + 1)?.type != MioTokenTypes.COLON) return null
         var depth = 0
         for (index in current - 1 downTo 0) {
@@ -182,7 +177,7 @@ object MioSymbolResolver {
         val parts = qualifiedParts(file, element.textRange.startOffset) ?: return null
         if (parts.first != element.text) return null
         val projectModel = MioProjectModel.getInstance(file.project)
-        if (projectModel.model(file).visibleSymbols(element.textRange.startOffset).any { it.name == element.text }) return null
+        if (projectModel.model(file).visibleSymbol(element.text, element.textRange.startOffset) != null) return null
         val paths = projectModel.packageImports(file).filter { it.alias == element.text }.map { it.path }.distinct()
         if (paths.size != 1) return null
         val directory = projectModel.packageDirectory(file, paths.single()) ?: return null
@@ -190,10 +185,8 @@ object MioSymbolResolver {
     }
 
     private fun qualifiedParts(file: PsiFile, offset: Int): Pair<String, String>? {
-        val tokens = MioProjectModel.getInstance(file.project).model(file).lexemes.filterNot {
-            it.type == com.intellij.psi.TokenType.WHITE_SPACE || it.type in setOf(MioTokenTypes.LINE_COMMENT, MioTokenTypes.BLOCK_COMMENT)
-        }
-        val current = tokens.indexOfFirst { it.start == offset }
+        val tokens = MioProjectModel.getInstance(file.project).model(file).significantLexemes
+        val current = tokens.binarySearchBy(offset) { it.start }
         if (current < 0) return null
         if (tokens.getOrNull(current - 1)?.type == MioTokenTypes.DOT) {
             val qualifier = tokens.getOrNull(current - 2)?.takeIf { it.type == MioTokenTypes.IDENTIFIER } ?: return null
@@ -207,10 +200,8 @@ object MioSymbolResolver {
     }
 
     private fun qualifiedChain(file: PsiFile, offset: Int): List<String> {
-        val tokens = MioProjectModel.getInstance(file.project).model(file).lexemes.filterNot {
-            it.type == com.intellij.psi.TokenType.WHITE_SPACE || it.type in setOf(MioTokenTypes.LINE_COMMENT, MioTokenTypes.BLOCK_COMMENT)
-        }
-        val current = tokens.indexOfFirst { it.start == offset }
+        val tokens = MioProjectModel.getInstance(file.project).model(file).significantLexemes
+        val current = tokens.binarySearchBy(offset) { it.start }
         if (current < 0 || tokens[current].type != MioTokenTypes.IDENTIFIER) return emptyList()
         val result = ArrayDeque<String>()
         result.addFirst(tokens[current].text)

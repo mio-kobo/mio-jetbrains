@@ -29,6 +29,10 @@ class MioParser : PsiParser {
                 consumeDeclaration(builder)
                 marker.done(MioElementTypes.DECLARATION)
             }
+            builder.tokenType == MioTokenTypes.LEFT_BRACE && !exported -> {
+                marker.drop()
+                parseBlock(builder)
+            }
             exported -> {
                 consumeUntilStatementEnd(builder)
                 marker.done(MioElementTypes.DECLARATION)
@@ -63,21 +67,23 @@ class MioParser : PsiParser {
     }
 
     private fun parseBlock(builder: PsiBuilder) {
-        val block = builder.mark()
-        var depth = 0
-        while (!builder.eof()) {
+        val blocks = ArrayDeque<PsiBuilder.Marker>()
+        blocks.addLast(builder.mark())
+        advance(builder)
+        while (!builder.eof() && blocks.isNotEmpty()) {
             when (builder.tokenType) {
-                MioTokenTypes.LEFT_BRACE -> depth++
-                MioTokenTypes.RIGHT_BRACE -> {
-                    depth--
+                MioTokenTypes.LEFT_BRACE -> {
+                    blocks.addLast(builder.mark())
                     advance(builder)
-                    if (depth == 0) break
-                    continue
                 }
+                MioTokenTypes.RIGHT_BRACE -> {
+                    advance(builder)
+                    blocks.removeLast().done(MioElementTypes.BLOCK)
+                }
+                else -> advance(builder)
             }
-            advance(builder)
         }
-        block.done(MioElementTypes.BLOCK)
+        while (blocks.isNotEmpty()) blocks.removeLast().done(MioElementTypes.BLOCK)
     }
 
     private fun consumeUntilStatementEnd(builder: PsiBuilder) {

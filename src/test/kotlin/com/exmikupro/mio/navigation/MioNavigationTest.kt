@@ -1,6 +1,8 @@
 package com.exmikupro.mio.navigation
 
 import com.exmikupro.mio.documentation.MioDocumentationProvider
+import com.exmikupro.mio.semantic.semanticRead
+import com.intellij.psi.PsiReference
 import com.intellij.psi.PsiDirectory
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.searches.ReferencesSearch
@@ -19,17 +21,17 @@ class MioNavigationTest : BasePlatformTestCase() {
             }
         """.trimIndent()
         myFixture.configureByText("main.mio", source)
-        val inner = myFixture.getReferenceAtCaretPositionWithAssertion().resolve()!!
+        val inner = myFixture.getReferenceAtCaretPositionWithAssertion().resolveOnReadThread()!!
         assertEquals(myFixture.file.text.indexOf("item: float64"), inner.textRange.startOffset)
 
         val outerUsage = myFixture.file.text.lastIndexOf("item;")
         myFixture.editor.caretModel.moveToOffset(outerUsage + 1)
-        val outer = myFixture.getReferenceAtCaretPositionWithAssertion().resolve()!!
+        val outer = myFixture.getReferenceAtCaretPositionWithAssertion().resolveOnReadThread()!!
         assertEquals(myFixture.file.text.indexOf("item: int64"), outer.textRange.startOffset)
 
         val parameterUsage = myFixture.file.text.indexOf("value;")
         myFixture.editor.caretModel.moveToOffset(parameterUsage + 1)
-        val parameter = myFixture.getReferenceAtCaretPositionWithAssertion().resolve()!!
+        val parameter = myFixture.getReferenceAtCaretPositionWithAssertion().resolveOnReadThread()!!
         assertEquals(myFixture.file.text.indexOf("value: int64"), parameter.textRange.startOffset)
     }
 
@@ -44,17 +46,17 @@ class MioNavigationTest : BasePlatformTestCase() {
             "yobu \"kiso/math\";\nshared();\nmath.sq<caret>rt(4.0);\nmath.hidden();",
         )
         myFixture.configureFromExistingVirtualFile(main.virtualFile)
-        val imported = myFixture.getReferenceAtCaretPositionWithAssertion().resolve()!!
+        val imported = myFixture.getReferenceAtCaretPositionWithAssertion().resolveOnReadThread()!!
         assertEquals(library.virtualFile, imported.containingFile.virtualFile)
         assertEquals("sqrt", imported.text)
 
         val sharedOffset = myFixture.file.text.indexOf("shared();")
         myFixture.editor.caretModel.moveToOffset(sharedOffset + 1)
-        assertEquals(shared.virtualFile, myFixture.getReferenceAtCaretPositionWithAssertion().resolve()!!.containingFile.virtualFile)
+        assertEquals(shared.virtualFile, myFixture.getReferenceAtCaretPositionWithAssertion().resolveOnReadThread()!!.containingFile.virtualFile)
 
         val privateOffset = myFixture.file.text.indexOf("hidden();")
         myFixture.editor.caretModel.moveToOffset(privateOffset + 1)
-        assertNull(myFixture.file.findReferenceAt(privateOffset)?.resolve())
+        assertNull(myFixture.file.findReferenceAt(privateOffset)?.resolveOnReadThread())
     }
 
     fun testTypesFieldsEnumVariantsGenericsAndImportPathNavigate() {
@@ -81,12 +83,12 @@ class MioNavigationTest : BasePlatformTestCase() {
         myFixture.editor.caretModel.moveToOffset(typeParameterUsage)
         assertEquals(
             myFixture.file.text.indexOf("<T>") + 1,
-            myFixture.getReferenceAtCaretPositionWithAssertion().resolve()!!.textRange.startOffset,
+            myFixture.getReferenceAtCaretPositionWithAssertion().resolveOnReadThread()!!.textRange.startOffset,
         )
 
         val importString = myFixture.file.text.indexOf("kiso/model") + 2
         myFixture.editor.caretModel.moveToOffset(importString)
-        val directory = myFixture.getReferenceAtCaretPositionWithAssertion().resolve()!!
+        val directory = myFixture.getReferenceAtCaretPositionWithAssertion().resolveOnReadThread()!!
         assertEquals("model", (directory as PsiDirectory).name)
     }
 
@@ -102,7 +104,7 @@ class MioNavigationTest : BasePlatformTestCase() {
             """.trimIndent(),
         )
         val declaration = myFixture.file.findElementAt(myFixture.file.text.indexOf("run()"))!!.parent
-        val usages = ReferencesSearch.search(declaration, GlobalSearchScope.projectScope(project)).findAll()
+        val usages = semanticRead { ReferencesSearch.search(declaration, GlobalSearchScope.projectScope(project)).findAll() }
         assertEquals(1, usages.size)
         assertEquals(myFixture.file.text.indexOf("run();", declaration.textRange.endOffset), usages.single().element.textRange.startOffset)
     }
@@ -117,12 +119,12 @@ class MioNavigationTest : BasePlatformTestCase() {
         myFixture.configureFromExistingVirtualFile(main.virtualFile)
 
         val functionDeclaration = library.findElementAt(library.text.indexOf("make()"))!!.parent
-        val functionUsages = ReferencesSearch.search(functionDeclaration, GlobalSearchScope.projectScope(project)).findAll()
+        val functionUsages = semanticRead { ReferencesSearch.search(functionDeclaration, GlobalSearchScope.projectScope(project)).findAll() }
         assertEquals(1, functionUsages.size)
         assertEquals(main.virtualFile, functionUsages.single().element.containingFile.virtualFile)
 
         val fieldDeclaration = library.findElementAt(library.text.indexOf("value: int64"))!!.parent
-        val fieldUsages = ReferencesSearch.search(fieldDeclaration, GlobalSearchScope.projectScope(project)).findAll()
+        val fieldUsages = semanticRead { ReferencesSearch.search(fieldDeclaration, GlobalSearchScope.projectScope(project)).findAll() }
         assertEquals(2, fieldUsages.size)
         assertTrue(fieldUsages.any { it.element.containingFile.virtualFile == main.virtualFile })
         assertTrue(fieldUsages.any { it.element.containingFile.virtualFile == library.virtualFile })
@@ -136,8 +138,8 @@ class MioNavigationTest : BasePlatformTestCase() {
         myFixture.configureFromExistingVirtualFile(file.virtualFile)
         myFixture.editor.caretModel.moveToOffset(myFixture.file.text.lastIndexOf("calculate") + 1)
         val reference = myFixture.getReferenceAtCaretPositionWithAssertion()
-        val target = reference.resolve()!!
-        val documentation = MioDocumentationProvider().generateDoc(target, reference.element)!!
+        val target = reference.resolveOnReadThread()!!
+        val documentation = semanticRead { MioDocumentationProvider().generateDoc(target, reference.element) }!!
         assertTrue(documentation.contains("calculate(value: int64) -&gt; int64"))
         assertTrue(documentation.contains("包：</b>app"))
         assertTrue(documentation.contains("可见性：</b>公开"))
@@ -147,6 +149,7 @@ class MioNavigationTest : BasePlatformTestCase() {
     private fun assertResolvesTo(fragment: String, expected: String) {
         val offset = myFixture.file.text.indexOf(fragment) + fragment.lastIndexOf(expected)
         myFixture.editor.caretModel.moveToOffset(offset)
-        assertEquals(expected, myFixture.getReferenceAtCaretPositionWithAssertion().resolve()!!.text)
+        assertEquals(expected, myFixture.getReferenceAtCaretPositionWithAssertion().resolveOnReadThread()!!.text)
     }
+    private fun PsiReference.resolveOnReadThread() = semanticRead { resolve() }
 }

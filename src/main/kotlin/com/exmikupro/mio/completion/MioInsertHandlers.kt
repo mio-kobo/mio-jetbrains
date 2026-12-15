@@ -1,6 +1,11 @@
 package com.exmikupro.mio.completion
 
+import com.exmikupro.mio.lexer.MioTokenTypes
+import com.exmikupro.mio.parser.MioElementTypes
+import com.exmikupro.mio.semantic.MioImport
 import com.exmikupro.mio.semantic.MioProjectModel
+import com.exmikupro.mio.semantic.isValidImportPath
+import com.intellij.psi.PsiFile
 import com.exmikupro.mio.semantic.MioSymbol
 import com.intellij.codeInsight.completion.InsertionContext
 import com.intellij.codeInsight.completion.InsertHandler
@@ -42,11 +47,22 @@ internal class MioImportInsertHandler(private val importPath: String) : InsertHa
 
 object MioImportEditor {
     fun addImport(context: InsertionContext, importPath: String) {
-        val file = context.file
+        addImport(context.file, context.document, importPath)
+    }
+
+    internal fun addImport(file: PsiFile, document: Document, importPath: String) {
+        val documents = PsiDocumentManager.getInstance(file.project)
+        documents.commitDocument(document)
         val projectModel = MioProjectModel.getInstance(file.project)
-        if (projectModel.packageImports(file).any { it.path == importPath }) return
-        addImport(context.document, projectModel.model(file).imports, importPath)
-        PsiDocumentManager.getInstance(file.project).commitDocument(context.document)
+        if (projectModel.siblingImportsIfReady(file)?.any { it.path == importPath } == true) return
+        val imports = file.children.asSequence().filter { it.node.elementType == MioElementTypes.IMPORT }.mapNotNull { node ->
+            val path = node.node.findChildByType(MioElementTypes.REFERENCE)?.firstChildNode
+                ?.takeIf { it.elementType == MioTokenTypes.STRING }?.text?.removeSurrounding("\"")
+                ?.takeIf(::isValidImportPath) ?: return@mapNotNull null
+            MioImport(path, path.substringAfterLast('/'), node.textRange.startOffset, node.textRange.endOffset)
+        }.toList()
+        addImport(document, imports, importPath)
+        documents.commitDocument(document)
     }
 
     fun addImport(document: Document, imports: List<com.exmikupro.mio.semantic.MioImport>, importPath: String) {

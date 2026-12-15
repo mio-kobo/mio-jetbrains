@@ -1,11 +1,16 @@
 package com.exmikupro.mio.navigation
 
+import com.exmikupro.mio.psi.MioReferenceElement
 import com.intellij.openapi.util.TextRange
+import com.intellij.util.IncorrectOperationException
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiReferenceBase
 
 internal class MioIdentifierReference(element: PsiElement) :
     PsiReferenceBase<PsiElement>(element, TextRange(0, element.textLength), true) {
+    override fun handleElementRename(newElementName: String): PsiElement =
+        (element as? MioReferenceElement)?.replaceIdentifier(newElementName) ?: throw IncorrectOperationException(unsafeRename)
+
     override fun resolve(): PsiElement? = if (MioSymbolResolver.declaration(element) == null) {
         MioSymbolResolver.resolve(element)
     } else {

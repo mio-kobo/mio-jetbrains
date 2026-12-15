@@ -12,6 +12,7 @@ import com.intellij.codeInsight.completion.CompletionType
 import com.intellij.codeInsight.lookup.LookupElementBuilder
 import com.intellij.patterns.PlatformPatterns
 import com.intellij.util.ProcessingContext
+import com.intellij.openapi.progress.ProgressManager
 
 class MioCompletionContributor : CompletionContributor() {
     init {
@@ -26,18 +27,21 @@ class MioCompletionContributor : CompletionContributor() {
         override fun addCompletions(parameters: CompletionParameters, context: ProcessingContext, result: CompletionResultSet) {
             val file = parameters.originalFile
             val projectModel = MioProjectModel.getInstance(file.project)
-            val model = projectModel.model(file)
-            val offset = parameters.offset.coerceAtMost(file.textLength)
+            val source = file.viewProvider.contents
+            val offset = parameters.offset.coerceAtMost(source.length)
 
-            importPrefix(file.text, offset)?.let { prefix ->
-                projectModel.importPaths(file)
-                    .filter { it.startsWith(prefix) }
-                    .forEach { result.addElement(LookupElementBuilder.create(it)) }
+            importPrefix(source, offset)?.let { prefix ->
+                projectModel.importPaths(file, prefix)
+                    .forEach {
+                        ProgressManager.checkCanceled()
+                        result.addElement(LookupElementBuilder.create(it))
+                    }
                 return
             }
-            if (model.isInComment(offset) || model.isInString(offset)) return
+            val model = projectModel.model(file)
+            if (!model.isReady || model.isInComment(offset) || model.isInString(offset)) return
 
-            val qualifier = qualifierBefore(file.text, offset)
+            val qualifier = qualifierBefore(source, offset)
             if (qualifier != null) {
                 addMemberCompletions(qualifier, offset, file, projectModel, result)
                 return
@@ -47,7 +51,7 @@ class MioCompletionContributor : CompletionContributor() {
             model.visibleSymbols(offset).forEach { symbol -> addSymbol(result, symbol, seen) }
             projectModel.packageSymbols(file).forEach { symbol -> addSymbol(result, symbol, seen) }
 
-            val statementContext = isStatementContext(file.text, offset)
+            val statementContext = isStatementContext(source, offset)
             val words = buildList {
                 addAll(BUILTIN_TYPES)
                 addAll(VALUES)
@@ -63,16 +67,14 @@ class MioCompletionContributor : CompletionContributor() {
             projectModel: MioProjectModel,
             result: CompletionResultSet,
         ) {
-            val local = projectModel.model(file).visibleSymbols(offset).firstOrNull {
-                it.name == qualifier && it.kind in VALUE_KINDS
-            }
+            val local = projectModel.model(file).visibleSymbol(qualifier, offset, VALUE_KINDS)
             if (local != null) {
                 val type = local.type?.removeSuffix("?") ?: return
                 val typeName = type.substringAfterLast('.')
                 val aggregate = if ('.' in type) {
                     val packageAlias = type.substringBefore('.')
                     val importPath = projectModel.packageImports(file).firstOrNull { it.alias == packageAlias }?.path
-                    projectModel.availablePackages(file).firstOrNull { it.path == importPath }
+                    importPath?.let { projectModel.availablePackage(file, it) }
                         ?.symbols?.firstOrNull { it.name == typeName && it.kind in TYPE_KINDS }
                 } else {
                     projectModel.packageSymbols(file).firstOrNull { it.name == typeName && it.kind in TYPE_KINDS }
@@ -84,7 +86,7 @@ class MioCompletionContributor : CompletionContributor() {
             val imports = projectModel.packageImports(file)
             val imported = imports.firstOrNull { it.alias == qualifier }
             if (imported != null) {
-                projectModel.availablePackages(file).firstOrNull { it.path == imported.path }?.symbols?.forEach { symbol ->
+                projectModel.availablePackage(file, imported.path)?.symbols?.forEach { symbol ->
                     addPackageSymbol(result, symbol, imported.path, null)
                 }
                 return
@@ -96,13 +98,12 @@ class MioCompletionContributor : CompletionContributor() {
                 return
             }
 
-            if (imports.any { it.alias == qualifier }) return
-            projectModel.availablePackages(file)
-                .filter { it.path.substringAfterLast('/') == qualifier }
+            projectModel.packagesByAlias(file, qualifier)
                 .forEach { pkg -> pkg.symbols.forEach { addPackageSymbol(result, it, pkg.path, pkg.path) } }
         }
 
         private fun addSymbol(result: CompletionResultSet, symbol: MioSymbol, seen: MutableSet<String>) {
+            ProgressManager.checkCanceled()
             if (!seen.add(symbol.name)) return
             var builder = LookupElementBuilder.create(symbol.name)
                 .withTypeText(symbolTypeText(symbol), true)
@@ -111,6 +112,7 @@ class MioCompletionContributor : CompletionContributor() {
         }
 
         private fun addPackageSymbol(result: CompletionResultSet, symbol: MioSymbol, path: String, importPath: String?) {
+            ProgressManager.checkCanceled()
             var builder = LookupElementBuilder.create(symbol.name)
                 .withPresentableText(symbol.presentation)
                 .withTailText(" — $path", true)
@@ -148,7 +150,7 @@ class MioCompletionContributor : CompletionContributor() {
     }
 }
 
-internal fun qualifierBefore(source: String, offset: Int): String? {
+internal fun qualifierBefore(source: CharSequence, offset: Int): String? {
     var index = (offset - 1).coerceAtMost(source.lastIndex)
     while (index >= 0 && isIdentifierPart(source[index])) index--
     while (index >= 0 && source[index].isWhitespace()) index--
@@ -157,20 +159,20 @@ internal fun qualifierBefore(source: String, offset: Int): String? {
     while (index >= 0 && source[index].isWhitespace()) index--
     val end = index + 1
     while (index >= 0 && isIdentifierPart(source[index])) index--
-    return source.substring(index + 1, end).takeIf { it.isNotEmpty() }
+    return source.subSequence(index + 1, end).toString().takeIf { it.isNotEmpty() }
 }
 
-internal fun importPrefix(source: String, offset: Int): String? {
-    val before = source.substring(0, offset.coerceAtMost(source.length))
-    val quote = before.lastIndexOf('"')
-    if (quote < 0 || before.indexOf('"', quote + 1) >= 0) return null
-    val lineStart = before.lastIndexOfAny(charArrayOf('\n', '\r'), quote - 1).let { it + 1 }
-    val prefix = before.substring(lineStart, quote).trim()
-    if (prefix != "yobu") return null
-    return before.substring(quote + 1)
+internal fun importPrefix(source: CharSequence, offset: Int): String? {
+    val end = offset.coerceIn(0, source.length)
+    var quote = end - 1
+    while (quote >= 0 && source[quote] != '"' && source[quote] != '\n' && source[quote] != '\r') quote--
+    if (quote < 0 || source[quote] != '"') return null
+    val lineStart = source.lastIndexOfAny(charArrayOf('\n', '\r'), quote - 1) + 1
+    if (source.subSequence(lineStart, quote).trim() != "yobu") return null
+    return source.subSequence(quote + 1, end).toString()
 }
 
-private fun isStatementContext(source: String, offset: Int): Boolean {
+private fun isStatementContext(source: CharSequence, offset: Int): Boolean {
     var index = (offset - 1).coerceAtMost(source.lastIndex)
     while (index >= 0 && (source[index].isLetterOrDigit() || source[index] == '_' || source[index].isWhitespace())) index--
     return index < 0 || source[index] == '{' || source[index] == ';' || source[index] == '}'

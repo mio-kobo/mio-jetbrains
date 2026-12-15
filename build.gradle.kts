@@ -29,9 +29,15 @@ kotlin {
 }
 
 intellijPlatform {
+    signing {
+        privateKey = providers.environmentVariable("PRIVATE_KEY")
+        password = providers.environmentVariable("PRIVATE_KEY_PASSWORD")
+        certificateChain = providers.environmentVariable("CERTIFICATE_CHAIN")
+    }
+
     publishing {
         token = providers.environmentVariable("PUBLISH_TOKEN")
-        channels = listOf("default")
+        channels = listOf(if (project.version.toString().contains("-")) "eap" else "default")
     }
 
     pluginConfiguration {
@@ -71,6 +77,18 @@ tasks {
     register("printReleaseVersion") {
         val releaseVersion = project.version.toString()
         doLast { println("MIO_RELEASE_VERSION=$releaseVersion") }
+    }
+    signPlugin {
+        providers.gradleProperty("releaseArchive").orNull?.let {
+            archiveFile.set(file(it))
+            signedArchiveFile.set(layout.buildDirectory.file("release-signed.zip"))
+        }
+    }
+    verifyPluginSignature {
+        dependsOn("signPlugin")
+        providers.gradleProperty("releaseArchive").orNull?.let {
+            inputArchiveFile.set(layout.buildDirectory.file("release-signed.zip"))
+        }
     }
     publishPlugin {
         // Publish exactly the archive produced and verified by the build job.

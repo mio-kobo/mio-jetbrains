@@ -63,6 +63,18 @@ def check_archive(platform, version, archive):
             mio = [d for d in descriptors if d.findtext("id") == "com.exmikupro.mio"]
             require(len(mio) == 1 and mio[0].findtext("version") == version,
                     "JetBrains ZIP plugin ID/version mismatch")
+            require(mio[0].findtext("vendor") == "exmikupro", "JetBrains vendor mismatch")
+            compatibility = mio[0].find("idea-version")
+            require(compatibility is not None and compatibility.get("since-build") == "253"
+                    and compatibility.get("until-build") in (None, ""),
+                    "Expected compatibility: since-build=253, no upper bound")
+
+
+def check_signed_payload(unsigned_archive, signed_archive):
+    with zipfile.ZipFile(unsigned_archive) as unsigned, zipfile.ZipFile(signed_archive) as signed:
+        require(unsigned.namelist() == signed.namelist(), "Signing changed archive file list")
+        require(all(unsigned.read(name) == signed.read(name) for name in unsigned.namelist()),
+                "Signing changed tested plugin payload")
 
 
 def request_json(url, body=None):
@@ -79,7 +91,7 @@ def check_unpublished(platform, version):
     # Network/schema errors fail closed. Include all channels/versions, not just latest.
     if platform == "jetbrains":
         plugin = request_json("https://plugins.jetbrains.com/api/plugins/35197")
-        require(plugin["xmlId"] == "com.exmikupro.mio", "Marketplace plugin ID mismatch")
+        require(plugin["xmlId"] == "com.exmikupro.mio" and plugin["vendor"]["name"] == "exmikupro", "Marketplace plugin ID mismatch")
         offset = 0
         while True:
             updates = request_json(f"https://plugins.jetbrains.com/api/plugins/35197/updates?size=100&offset={offset}")
@@ -111,13 +123,20 @@ def main():
     parser.add_argument("tag")
     parser.add_argument("--gradle-version")
     parser.add_argument("--archive", type=Path)
+    parser.add_argument("--unsigned-archive", type=Path)
     parser.add_argument("--checksum", action="store_true")
     parser.add_argument("--unpublished", action="store_true")
+    parser.add_argument("--stable", action="store_true")
     args = parser.parse_args()
+    require(not args.unsigned_archive or args.archive, "--unsigned-archive requires --archive")
     version = tag_version(args.platform, args.tag)
+    if args.stable:
+        require(re.fullmatch(rf"{NUMBER}\.{NUMBER}\.{NUMBER}", version), "Stable releases require <platform>-VX.Y.Z without prerelease/build metadata")
     check_source(args.platform, version, args.gradle_version)
     if args.archive:
         check_archive(args.platform, version, args.archive)
+        if args.unsigned_archive:
+            check_signed_payload(args.unsigned_archive, args.archive)
         if args.checksum:
             digest = hashlib.sha256(args.archive.read_bytes()).hexdigest()
             args.archive.with_name(args.archive.name + ".sha256").write_text(f"{digest}  {args.archive.name}\n")

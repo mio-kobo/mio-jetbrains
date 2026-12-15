@@ -8,10 +8,23 @@ import com.intellij.openapi.fileEditor.impl.text.TextEditorProvider
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.openapi.command.WriteCommandAction
+import com.exmikupro.mio.semantic.semanticRead
 import com.exmikupro.mio.semantic.MioProjectModel
 import kotlin.system.measureTimeMillis
 
 class MioCompletionTest : BasePlatformTestCase() {
+    fun testBunko22CatalogFindsAllModuleFamiliesAndNestedPackages() {
+        val packages = listOf(
+            "aot/arm64", "array", "bytes", "convert", "crypto/sha256", "encoding/json", "ffi", "fs", "io",
+            "math", "net/tcp", "os", "path", "reactor", "regexp", "runtime/gc", "string", "testing", "thread", "utf8",
+        )
+        packages.forEach { myFixture.addFileToProject("bunko/kiso/$it/api.mio", "koukai waza example() -> unit {}") }
+        val file = myFixture.configureByText("main.mio", "yobu \"kiso/path\";")
+        val model = com.exmikupro.mio.semantic.MioProjectModel.getInstance(project)
+        assertEquals(packages.map { "kiso/$it" }.toSet(), semanticRead { model.importPaths(file) }.toSet())
+        assertEquals(listOf("example"), semanticRead { model.importedSymbolLocations(file, "kiso/reactor") }.map { it.symbol.name })
+    }
+
     fun testKeywordAndBuiltinTypeCompletion() {
         myFixture.configureByText("main.mio", "flo<caret>")
         myFixture.completeBasic()
@@ -178,10 +191,10 @@ class MioCompletionTest : BasePlatformTestCase() {
         }
         val file = myFixture.configureByText("main.mio", "yobu \"library/<caret>")
         val projectModel = MioProjectModel.getInstance(project)
-        assertEquals(64, projectModel.importPaths(file).size)
+        assertEquals(64, semanticRead { projectModel.importPaths(file) }.size)
 
         var cachedPaths = emptyList<String>()
-        val cachedDuration = measureTimeMillis { cachedPaths = projectModel.importPaths(file) }
+        val cachedDuration = measureTimeMillis { cachedPaths = semanticRead { projectModel.importPaths(file) } }
         assertEquals(64, cachedPaths.size)
         assertTrue("cached catalog took ${cachedDuration}ms", cachedDuration < 2_000)
     }

@@ -2,112 +2,230 @@ name: Publish JetBrains Marketplace
 
 on:
   push:
-    tags:
-      - 'jetbrains-V*'
+    tags: ['jetbrains-V*']
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+env:
+  RELEASE_TAG: ${{ github.ref_name }}
+
+concurrency:
+  group: marketplace-jetbrains-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'publish' }}
+  cancel-in-progress: false
+
 jobs:
   build:
-    if: github.repository == 'mio-kobo/mio-jetbrains' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/jetbrains-V')
+    if: github.repository == 'mio-kobo/mio-jetbrains' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/jetbrains-V')))
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.ref }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify trusted main history
+      - name: Verify release belongs to main
+        if: github.event_name == 'push'
         run: bash .github/scripts/check-release-history.sh
-      - name: Test release guards
+      - name: Release guard tests
         run: python3 -B .github/scripts/test_plugin_release.py -v
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           distribution: temurin
           java-version: '21'
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Validate tag and actual Gradle version
+      - uses: gradle/actions/wrapper-validation@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+        with:
+          cache-read-only: true
+      - name: Validate source version and release tag
         id: version
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
+        shell: bash
         run: |
-          bash ./gradlew --no-daemon -q printReleaseVersion > "$RUNNER_TEMP/gradle-version.txt"
-          version=$(sed -n 's/^MIO_RELEASE_VERSION=//p' "$RUNNER_TEMP/gradle-version.txt")
-          python3 .github/scripts/plugin-release.py jetbrains "$RELEASE_TAG" --gradle-version "$version" --unpublished
-      - name: Test, build and verify both IDEs
+          bash ./gradlew --no-daemon -q printReleaseVersion > "$RUNNER_TEMP/version.txt"
+          version=$(sed -n 's/^MIO_RELEASE_VERSION=//p' "$RUNNER_TEMP/version.txt")
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then RELEASE_TAG="jetbrains-V$version"; fi
+          python3 .github/scripts/plugin-release.py jetbrains "$RELEASE_TAG" --gradle-version "$version" --stable
+      - name: Reject existing Marketplace version before building
+        if: github.event_name == 'push'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: python3 .github/scripts/plugin-release.py jetbrains "$RELEASE_TAG" --gradle-version "$VERSION" --stable --unpublished
+      - name: Test, package and verify IDEA and GoLand
         run: |
           xvfb-run -a bash ./gradlew --no-daemon --stacktrace \
             clean test buildPlugin verifyPluginStructure verifyPluginProjectConfiguration verifyPlugin
-      - name: Validate ZIP and generate SHA256
+      - name: Validate final archive and checksum
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
-          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           mkdir release
           mapfile -t archives < <(find build/distributions -maxdepth 1 -name '*.zip' -type f)
           test "${#archives[@]}" -eq 1
-          cp "${archives[0]}" release/plugin.zip
-          python3 .github/scripts/plugin-release.py jetbrains "$RELEASE_TAG" \
-            --gradle-version "$RELEASE_VERSION" --archive release/plugin.zip --checksum
-      - uses: actions/upload-artifact@v4
+          cp "${archives[0]}" "release/mio-jetbrains-$VERSION.zip"
+          python3 .github/scripts/plugin-release.py jetbrains "jetbrains-V$VERSION" --gradle-version "$VERSION" --archive "release/mio-jetbrains-$VERSION.zip" --checksum --stable
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jetbrains-${{ steps.version.outputs.version }}
           path: release/*
           if-no-files-found: error
           retention-days: 30
-      - name: Upload diagnostics on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
+      - name: Preserve diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: jetbrains-release-diagnostics
+          name: jetbrains-diagnostics
           path: |
             build/reports/**
             build/test-results/**
           if-no-files-found: ignore
+          retention-days: 14
 
-  publish:
-    if: vars.MARKETPLACE_ENABLED == 'true'
+  prepare:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/jetbrains-V') && vars.MARKETPLACE_ENABLED == 'true'
     needs: build
+    environment: marketplace-jetbrains
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    environment: marketplace-jetbrains
-    permissions:
-      contents: read
-    concurrency:
-      group: marketplace-jetbrains-publish
-      cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.ref }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Recheck trusted main history after approval
-        run: bash .github/scripts/check-release-history.sh
-      - uses: actions/setup-java@v4
+      - run: bash .github/scripts/check-release-history.sh
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           distribution: temurin
           java-version: '21'
-      - uses: gradle/actions/setup-gradle@v4
-      - uses: actions/download-artifact@v4
+      - uses: gradle/actions/wrapper-validation@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+        with:
+          cache-read-only: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: jetbrains-${{ needs.build.outputs.version }}
           path: release
-      - name: Recheck checksum, version and duplicate release
+      - name: Check tested archive
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
-          (cd release && sha256sum --check plugin.zip.sha256)
-          bash ./gradlew --no-daemon -q printReleaseVersion > "$RUNNER_TEMP/gradle-version.txt"
-          version=$(sed -n 's/^MIO_RELEASE_VERSION=//p' "$RUNNER_TEMP/gradle-version.txt")
-          python3 .github/scripts/plugin-release.py jetbrains "$RELEASE_TAG" \
-            --gradle-version "$version" --archive release/plugin.zip --unpublished
+          (cd release && sha256sum --check "mio-jetbrains-$VERSION.zip.sha256")
+          python3 .github/scripts/plugin-release.py jetbrains "$RELEASE_TAG" --gradle-version "$VERSION" --archive "release/mio-jetbrains-$VERSION.zip" --stable
+      - name: Optional signing of tested ZIP
+        env:
+          PRIVATE_KEY: ${{ secrets.PRIVATE_KEY }}
+          PRIVATE_KEY_PASSWORD: ${{ secrets.PRIVATE_KEY_PASSWORD }}
+          CERTIFICATE_CHAIN: ${{ secrets.CERTIFICATE_CHAIN }}
+          SIGNING_REQUIRED: ${{ vars.SIGNING_REQUIRED }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          if [ -n "$PRIVATE_KEY$CERTIFICATE_CHAIN$PRIVATE_KEY_PASSWORD" ]; then
+            test -n "$PRIVATE_KEY" && test -n "$CERTIFICATE_CHAIN"
+            bash ./gradlew --no-daemon --no-configuration-cache signPlugin verifyPluginSignature \
+              -PreleaseArchive="$GITHUB_WORKSPACE/release/mio-jetbrains-$VERSION.zip" -x buildPlugin
+            python3 .github/scripts/plugin-release.py jetbrains "$RELEASE_TAG" --gradle-version "$VERSION" \
+              --archive build/release-signed.zip --unsigned-archive "release/mio-jetbrains-$VERSION.zip" --stable
+            cp build/release-signed.zip "release/mio-jetbrains-$VERSION.zip"
+          elif [ "$SIGNING_REQUIRED" != false ]; then
+            echo '::error::Signing is required but credentials are missing'
+            exit 1
+          fi
+          python3 .github/scripts/plugin-release.py jetbrains "$RELEASE_TAG" --gradle-version "$VERSION" --archive "release/mio-jetbrains-$VERSION.zip" --checksum --stable
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jetbrains-final-${{ needs.build.outputs.version }}
+          path: release/*
+          if-no-files-found: error
+          retention-days: 30
+
+  assets:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/jetbrains-V') && vars.MARKETPLACE_ENABLED == 'true'
+    needs: [build, prepare]
+    environment: marketplace-jetbrains
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: bash .github/scripts/check-release-history.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: jetbrains-final-${{ needs.build.outputs.version }}
+          path: release
+      - name: Prepare draft Release and verified assets without overwriting
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/upload-release-assets.py
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/jetbrains-V') && vars.MARKETPLACE_ENABLED == 'true'
+    needs: [build, prepare, assets]
+    environment: marketplace-jetbrains
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: bash .github/scripts/check-release-history.sh
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/wrapper-validation@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+      - uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+        with:
+          cache-read-only: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: jetbrains-final-${{ needs.build.outputs.version }}
+          path: release
+      - name: Recheck checksum, identity and duplicate version after approval
+        run: |
+          (cd release && sha256sum --check *.sha256)
+          bash ./gradlew --no-daemon -q printReleaseVersion > "$RUNNER_TEMP/version.txt"
+          version=$(sed -n 's/^MIO_RELEASE_VERSION=//p' "$RUNNER_TEMP/version.txt")
+          python3 .github/scripts/plugin-release.py jetbrains "$RELEASE_TAG" --gradle-version "$version" --stable --archive "release/mio-jetbrains-$version.zip" --unpublished
       - name: Publish verified ZIP to Stable
         env:
           PUBLISH_TOKEN: ${{ secrets.JETBRAINS_PUBLISH_TOKEN }}
         run: |
           test -n "$PUBLISH_TOKEN"
-          bash ./gradlew --no-daemon --stacktrace publishPlugin \
-            -PreleaseArchive="$GITHUB_WORKSPACE/release/plugin.zip" -x buildPlugin -x signPlugin
+          bash ./gradlew --no-daemon --no-configuration-cache publishPlugin \
+            -PreleaseArchive="$GITHUB_WORKSPACE/release/mio-jetbrains-${{ needs.build.outputs.version }}.zip" \
+            -x buildPlugin -x signPlugin
+
+  release:
+    needs: [build, assets, publish]
+    if: github.event_name == 'push' && vars.MARKETPLACE_ENABLED == 'true'
+    environment: marketplace-jetbrains
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - run: bash .github/scripts/check-release-history.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: jetbrains-final-${{ needs.build.outputs.version }}
+          path: release
+      - name: Publish prepared GitHub Release after Marketplace success
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/upload-release-assets.py --finalize

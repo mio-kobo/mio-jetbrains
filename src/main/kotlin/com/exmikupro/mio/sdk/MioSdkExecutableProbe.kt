@@ -25,7 +25,7 @@ object MioSdkExecutableProbe {
             return failure(normalized, MioCliProblem.INCOMPATIBLE, "Mio CLI 与当前平台不兼容：$it")
         }
         val version = run(normalized, listOf("version"))
-        if (version == null || version.exitCode != 0 || !version.stdout.trim().startsWith("Mio ")) {
+        if (version == null || version.exitCode != 0 || !version.stdout.trim().startsWith("Mio ", ignoreCase = true)) {
             return failure(normalized, MioCliProblem.VERSION_UNAVAILABLE, "该文件不是可识别的 Mio CLI，无法读取版本信息。")
         }
         val directory = Files.createTempDirectory("mio-ide-sdk-probe-")
@@ -41,11 +41,17 @@ object MioSdkExecutableProbe {
                 if (run == null || run.exitCode != 0) {
                     failure(normalized, MioCliProblem.RUN_UNSUPPORTED, "Mio CLI 不支持运行源码。")
                 } else {
-                    val arguments = run(normalized, listOf("run", source.absolutePathString(), "mio-ide-argument-probe"))
+                    val separator = run(normalized, listOf("run", source.absolutePathString(), "--", "mio-ide-argument-probe"))
+                    val supportsSeparator = separator?.exitCode == 0
+                    val supportsArguments = supportsSeparator ||
+                        run(normalized, listOf("run", source.absolutePathString(), "mio-ide-argument-probe"))?.exitCode == 0
+                    val help = if (supportsSeparator) run(normalized, listOf("help")) else null
                     MioCliResolution(
                         normalized,
-                        version.stdout.trim().removePrefix("Mio "),
-                        supportsProgramArguments = arguments?.exitCode == 0,
+                        version.stdout.trim().substringAfter(' '),
+                        supportsProgramArguments = supportsArguments,
+                        supportsArgumentSeparator = supportsSeparator,
+                        supportsLanguageOption = help?.exitCode == 0 && "--lang" in help.stdout,
                     )
                 }
             }

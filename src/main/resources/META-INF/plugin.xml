@@ -6,6 +6,19 @@
     <depends>com.intellij.modules.platform</depends>
 
     <extensions defaultExtensionNs="com.intellij">
+        <fileType name="Mio Trace" implementationClass="com.exmikupro.mio.MioTraceFileType"
+                  fieldName="INSTANCE" extensions="mttd"/>
+        <fileType name="Mochi" implementationClass="com.exmikupro.mio.MioMochiFileType"
+                  fieldName="INSTANCE" extensions="mochi"/>
+        <formattingService implementation="com.exmikupro.mio.editor.MioFormattingService"/>
+        <notificationGroup id="Mio Formatting" displayType="BALLOON"/>
+        <lang.namesValidator language="Mio" implementationClass="com.exmikupro.mio.navigation.MioNamesValidator"/>
+        <renameInputValidator implementation="com.exmikupro.mio.navigation.MioRenameInputValidator"/>
+        <renamePsiElementProcessor implementation="com.exmikupro.mio.navigation.MioRenameProcessor"/>
+        <lang.importOptimizer language="Mio" implementationClass="com.exmikupro.mio.editor.MioImportOptimizer"/>
+        <lang.foldingBuilder language="Mio" implementationClass="com.exmikupro.mio.editor.MioFoldingBuilder"/>
+        <lang.psiStructureViewFactory language="Mio" implementationClass="com.exmikupro.mio.editor.MioStructureViewFactory"/>
+        <codeInsight.parameterInfo language="Mio" implementationClass="com.exmikupro.mio.editor.MioParameterInfoHandler"/>
         <fileType
                 name="Mio"
                 language="Mio"
@@ -55,4 +68,10 @@
                 language="Mio"
                 implementationClass="com.exmikupro.mio.run.MioRunLineMarkerContributor"/>
     </extensions>
+    <actions>
+        <group id="Mio.ArtifactActions" class="com.exmikupro.mio.run.MioArtifactActions" text="Mio" popup="true">
+            <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+        </group>
+    </actions>
 </idea-plugin>

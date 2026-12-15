@@ -2,6 +2,7 @@ package com.exmikupro.mio.semantic
 
 import com.exmikupro.mio.lexer.MioLexer
 import com.exmikupro.mio.lexer.MioTokenTypes
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.psi.TokenType
 import com.intellij.psi.tree.IElementType
 
@@ -54,10 +55,23 @@ class MioSemanticModel private constructor(
     val imports: List<MioImport>,
     val symbols: List<MioSymbol>,
     val lexemes: List<MioLexeme>,
+    internal val isReady: Boolean = true,
+    internal val significantLexemes: List<MioLexeme> = emptyList(),
 ) {
     fun lexemeAt(offset: Int): MioLexeme? {
         val probe = if (offset == source.length && offset > 0) offset - 1 else offset
-        return lexemes.firstOrNull { probe >= it.start && probe < it.end }
+        var low = 0
+        var high = lexemes.lastIndex
+        while (low <= high) {
+            val mid = (low + high).ushr(1)
+            val token = lexemes[mid]
+            when {
+                probe < token.start -> high = mid - 1
+                probe >= token.end -> low = mid + 1
+                else -> return token
+            }
+        }
+        return null
     }
 
     fun isInComment(offset: Int): Boolean = lexemeAt(offset)?.type in COMMENT_TYPES
@@ -66,47 +80,107 @@ class MioSemanticModel private constructor(
 
     fun visibleSymbols(offset: Int): List<MioSymbol> {
         val candidates = symbols.asSequence()
-            .filter { offset in it.scopeStart..it.scopeEnd }
-            .filter { symbol ->
-                symbol.scopeStart == 0 && symbol.kind in HOISTED_KINDS || symbol.declarationOffset < offset
+            .filterIndexed { index, symbol ->
+                checkParsingCanceled(index)
+                isVisible(symbol, offset)
             }
             .sortedWith(compareByDescending<MioSymbol> { it.scopeStart }.thenByDescending { it.declarationOffset })
         val names = HashSet<String>()
         return candidates.filter { names.add(it.name) }.toList()
     }
 
-    fun topLevelSymbols(): List<MioSymbol> = symbols.filter { it.scopeStart == 0 }
+    private val topLevelSymbols = symbols.filter { it.scopeStart == 0 }
+    private val symbolsByName = symbols.groupBy { it.name }
+    private val declarations = buildMap {
+        symbols.forEachIndexed { index, symbol ->
+            checkParsingCanceled(index)
+            putIfAbsent(symbol.declarationOffset, symbol)
+            symbol.members.forEach { putIfAbsent(it.declarationOffset, it) }
+        }
+    }
+
+    internal fun declarationAt(offset: Int): MioSymbol? = declarations[offset]
+
+    internal fun visibleSymbol(name: String, offset: Int, kinds: Set<MioSymbolKind>? = null): MioSymbol? =
+        symbolsByName[name]?.asSequence()
+            ?.filter { isVisible(it, offset) && (kinds == null || it.kind in kinds) }
+            ?.maxWithOrNull(compareBy<MioSymbol> { it.scopeStart }.thenBy { it.declarationOffset })
+
+    private fun isVisible(symbol: MioSymbol, offset: Int): Boolean =
+        offset in symbol.scopeStart..symbol.scopeEnd &&
+            (symbol.scopeStart == 0 && symbol.kind in HOISTED_KINDS || symbol.declarationOffset < offset)
+
+    fun topLevelSymbols(): List<MioSymbol> = topLevelSymbols
 
     companion object {
         private val COMMENT_TYPES = setOf(MioTokenTypes.LINE_COMMENT, MioTokenTypes.BLOCK_COMMENT)
+        private val DECLARATIONS = setOf("waza", "kata", "sentaku", "teisu", "kaku")
         private val HOISTED_KINDS = setOf(MioSymbolKind.FUNCTION, MioSymbolKind.CONSTANT, MioSymbolKind.STRUCT, MioSymbolKind.ENUM)
+
+        internal val PENDING = MioSemanticModel("", emptyList(), emptyList(), emptyList(), isReady = false)
 
         fun parse(source: String): MioSemanticModel = Parser(source).parse()
     }
 
     private class Parser(private val source: String) {
         private val allLexemes = tokenize(source)
-        private val tokens = allLexemes.filter { it.type != TokenType.WHITE_SPACE && it.type !in COMMENT_TYPES }
+        private val tokens = ArrayList<MioLexeme>()
+        private val lexemeIndices = IntArray(allLexemes.size)
         private val imports = mutableListOf<MioImport>()
         private val symbols = mutableListOf<MioSymbol>()
+
+        init {
+            allLexemes.forEachIndexed { index, token ->
+                checkParsingCanceled(index)
+                if (token.type != TokenType.WHITE_SPACE && token.type !in COMMENT_TYPES) {
+                    lexemeIndices[tokens.size] = index
+                    tokens += token
+                }
+            }
+        }
+
         private val braces = matchingPairs(MioTokenTypes.LEFT_BRACE, MioTokenTypes.RIGHT_BRACE)
+        private val parentheses = matchingPairs(MioTokenTypes.LEFT_PAREN, MioTokenTypes.RIGHT_PAREN)
 
         fun parse(): MioSemanticModel {
             parseImports()
+            val scopes = ArrayDeque<Int>()
+            var declaration = nextDeclaration(0)
+            var next = nextDeclaration(declaration + 1)
             tokens.forEachIndexed { index, token ->
-                when (token.text) {
-                    "waza" -> parseFunction(index)
-                    "kata" -> parseAggregate(index, MioSymbolKind.STRUCT)
-                    "sentaku" -> parseAggregate(index, MioSymbolKind.ENUM)
-                    "teisu" -> parseVariable(index, MioSymbolKind.CONSTANT)
-                    "kaku" -> parseVariable(index, MioSymbolKind.VARIABLE)
+                checkParsingCanceled(index)
+                if (scopes.isNotEmpty() && braces[scopes.last()] == index) scopes.removeLast()
+                if (braces[index] >= 0) scopes.addLast(index)
+                if (index == declaration) {
+                    val scope = scopes.lastOrNull()
+                    when (token.text) {
+                        "waza" -> parseFunction(index, next, scope)
+                        "kata" -> parseAggregate(index, next, scope, MioSymbolKind.STRUCT)
+                        "sentaku" -> parseAggregate(index, next, scope, MioSymbolKind.ENUM)
+                        "teisu" -> parseVariable(index, next, scope, MioSymbolKind.CONSTANT)
+                        "kaku" -> parseVariable(index, next, scope, MioSymbolKind.VARIABLE)
+                    }
+                    declaration = next
+                    next = nextDeclaration(next + 1)
                 }
             }
-            return MioSemanticModel(source, imports, symbols.distinctBy { Triple(it.name, it.kind, it.declarationOffset) }, allLexemes)
+            return MioSemanticModel(source, imports, symbols, allLexemes, significantLexemes = tokens)
+        }
+
+        private fun nextDeclaration(start: Int): Int {
+            for (index in start until tokens.size) {
+                checkParsingCanceled(index)
+                val token = tokens[index]
+                if (token.type == MioTokenTypes.KEYWORD && token.text in DECLARATIONS &&
+                    tokens.getOrNull(index + 1)?.type == MioTokenTypes.IDENTIFIER
+                ) return index
+            }
+            return tokens.size
         }
 
         private fun parseImports() {
             tokens.forEachIndexed { index, token ->
+                checkParsingCanceled(index)
                 if (token.text != "yobu") return@forEachIndexed
                 val pathToken = tokens.getOrNull(index + 1) ?: return@forEachIndexed
                 if (pathToken.type != MioTokenTypes.STRING) return@forEachIndexed
@@ -117,17 +191,17 @@ class MioSemanticModel private constructor(
             }
         }
 
-        private fun parseFunction(index: Int) {
+        private fun parseFunction(index: Int, limit: Int, scope: Int?) {
             val name = tokens.getOrNull(index + 1)?.takeIf { it.type == MioTokenTypes.IDENTIFIER } ?: return
-            val openParen = findToken(index + 2, MioTokenTypes.LEFT_PAREN, stopAt = setOf(MioTokenTypes.LEFT_BRACE, MioTokenTypes.SEMICOLON)) ?: return
-            val closeParen = matchingEnd(openParen, MioTokenTypes.LEFT_PAREN, MioTokenTypes.RIGHT_PAREN) ?: return
-            val bodyOpen = findToken(closeParen + 1, MioTokenTypes.LEFT_BRACE, stopAt = setOf(MioTokenTypes.SEMICOLON))
-            val bodyClose = bodyOpen?.let(braces::get)
-            val scope = containingScope(name.start)
+            val openParen = findToken(index + 2, limit, MioTokenTypes.LEFT_PAREN, stopAtBrace = true) ?: return
+            val closeParen = parentheses[openParen].takeIf { it in openParen + 1 until limit } ?: return
+            val bodyOpen = findToken(closeParen + 1, limit, MioTokenTypes.LEFT_BRACE)
+            val bodyClose = bodyOpen?.let(braces::get)?.takeIf { it >= 0 }
             val exported = tokens.getOrNull(index - 1)?.text == "koukai"
             val parameters = parseParameters(openParen + 1, closeParen)
-            val arrow = (closeParen + 1 until (bodyOpen ?: tokens.size)).firstOrNull { tokens[it].text == "->" }
-            val returnType = arrow?.let { joinType(it + 1, bodyOpen ?: tokens.size) }?.ifBlank { null }
+            val headerEnd = bodyOpen ?: statementEnd(closeParen + 1, limit)
+            val arrow = firstMatching(closeParen + 1, headerEnd) { it.text == "->" }
+            val returnType = if (arrow < headerEnd) joinType(arrow + 1, headerEnd).ifBlank { null } else null
             symbols += MioSymbol(
                 name = name.text,
                 kind = MioSymbolKind.FUNCTION,
@@ -135,8 +209,8 @@ class MioSemanticModel private constructor(
                 returnType = returnType,
                 exported = exported,
                 declarationOffset = name.start,
-                scopeStart = scope.first,
-                scopeEnd = scope.second,
+                scopeStart = scope?.let { tokens[it].end } ?: 0,
+                scopeEnd = scope?.let { tokens[braces[it]].start } ?: source.length,
                 documentation = documentationBefore(index),
             )
             if (bodyOpen != null && bodyClose != null) {
@@ -164,11 +238,10 @@ class MioSemanticModel private constructor(
             }
         }
 
-        private fun parseAggregate(index: Int, kind: MioSymbolKind) {
+        private fun parseAggregate(index: Int, limit: Int, scope: Int?, kind: MioSymbolKind) {
             val name = tokens.getOrNull(index + 1)?.takeIf { it.type == MioTokenTypes.IDENTIFIER } ?: return
-            val bodyOpen = findToken(index + 2, MioTokenTypes.LEFT_BRACE, stopAt = setOf(MioTokenTypes.SEMICOLON)) ?: return
-            val bodyClose = braces[bodyOpen] ?: return
-            val scope = containingScope(name.start)
+            val bodyOpen = findToken(index + 2, limit, MioTokenTypes.LEFT_BRACE) ?: return
+            val bodyClose = braces[bodyOpen].takeIf { it in bodyOpen + 1 until limit } ?: return
             val exported = tokens.getOrNull(index - 1)?.text == "koukai"
             val members = if (kind == MioSymbolKind.STRUCT) parseStructFields(bodyOpen + 1, bodyClose) else parseEnumVariants(bodyOpen + 1, bodyClose)
             symbols += MioSymbol(
@@ -176,22 +249,20 @@ class MioSemanticModel private constructor(
                 kind,
                 exported = exported,
                 declarationOffset = name.start,
-                scopeStart = scope.first,
-                scopeEnd = scope.second,
+                scopeStart = scope?.let { tokens[it].end } ?: 0,
+                scopeEnd = scope?.let { tokens[braces[it]].start } ?: source.length,
                 members = members,
                 documentation = documentationBefore(index),
             )
         }
 
-        private fun parseVariable(index: Int, kind: MioSymbolKind) {
+        private fun parseVariable(index: Int, limit: Int, scope: Int?, kind: MioSymbolKind) {
             val name = tokens.getOrNull(index + 1)?.takeIf { it.type == MioTokenTypes.IDENTIFIER } ?: return
-            val end = findStatementEnd(index + 2)
-            val colon = (index + 2 until end).firstOrNull { tokens[it].type == MioTokenTypes.COLON }
-            val assign = (index + 2 until end).firstOrNull { tokens[it].text == "=" }
-            val typeEnd = assign ?: end
-            val type = colon?.let { joinType(it + 1, typeEnd).ifBlank { null } }
-                ?: assign?.let { inferStructLiteralType(it + 1, end) }
-            val scope = containingScope(name.start)
+            val end = statementEnd(index + 2, limit)
+            val assign = firstMatching(index + 2, end) { it.text == "=" }
+            val colon = firstMatching(index + 2, assign) { it.type == MioTokenTypes.COLON }
+            val type = if (colon < assign) joinType(colon + 1, assign).ifBlank { null }
+                else if (assign < end) inferStructLiteralType(assign + 1, end) else null
             val exported = kind == MioSymbolKind.CONSTANT && tokens.getOrNull(index - 1)?.text == "koukai"
             symbols += MioSymbol(
                 name.text,
@@ -199,8 +270,8 @@ class MioSemanticModel private constructor(
                 type,
                 exported = exported,
                 declarationOffset = name.start,
-                scopeStart = scope.first,
-                scopeEnd = scope.second,
+                scopeStart = scope?.let { tokens[it].end } ?: 0,
+                scopeEnd = scope?.let { tokens[braces[it]].start } ?: source.length,
                 documentation = documentationBefore(index),
             )
         }
@@ -210,6 +281,7 @@ class MioSemanticModel private constructor(
             var segmentStart = start
             var depth = 0
             for (index in start..end) {
+                checkParsingCanceled(index)
                 val atEnd = index == end
                 val token = tokens.getOrNull(index)
                 if (!atEnd) {
@@ -217,8 +289,8 @@ class MioSemanticModel private constructor(
                     if (token?.type == MioTokenTypes.RIGHT_BRACKET || token?.type == MioTokenTypes.RIGHT_PAREN) depth--
                 }
                 if (atEnd || token?.type == MioTokenTypes.COMMA && depth == 0) {
-                    val colon = (segmentStart until index).firstOrNull { tokens[it].type == MioTokenTypes.COLON }
-                    val parameterName = colon?.let { tokens.getOrNull(segmentStart) }
+                    val colon = firstMatching(segmentStart, index) { it.type == MioTokenTypes.COLON }
+                    val parameterName = tokens.getOrNull(segmentStart)?.takeIf { colon < index }
                     if (parameterName?.type == MioTokenTypes.IDENTIFIER) {
                         result += MioParameter(parameterName.text, joinType(colon + 1, index).ifBlank { "?" }, parameterName.start)
                     }
@@ -232,9 +304,10 @@ class MioSemanticModel private constructor(
             val result = mutableListOf<MioSymbol>()
             var index = start
             while (index < end) {
+                checkParsingCanceled(index)
                 val name = tokens.getOrNull(index)
                 if (name?.type == MioTokenTypes.IDENTIFIER && tokens.getOrNull(index + 1)?.type == MioTokenTypes.COLON) {
-                    val separator = (index + 2 until end).firstOrNull { tokens[it].type in setOf(MioTokenTypes.COMMA, MioTokenTypes.SEMICOLON) } ?: end
+                    val separator = firstMatching(index + 2, end) { it.type == MioTokenTypes.COMMA || it.type == MioTokenTypes.SEMICOLON }
                     result += MioSymbol(
                         name.text,
                         MioSymbolKind.FIELD,
@@ -253,6 +326,7 @@ class MioSemanticModel private constructor(
             val result = mutableListOf<MioSymbol>()
             var index = start
             while (index < end) {
+                checkParsingCanceled(index)
                 val token = tokens[index]
                 if (token.type == MioTokenTypes.IDENTIFIER) {
                     result += MioSymbol(
@@ -262,48 +336,39 @@ class MioSemanticModel private constructor(
                         declarationOffset = token.start,
                         documentation = documentationBefore(index),
                     )
-                    val separator = (index + 1 until end).firstOrNull { tokens[it].type == MioTokenTypes.SEMICOLON } ?: end
+                    val separator = statementEnd(index + 1, end)
                     index = separator + 1
                 } else index++
             }
             return result
         }
 
-        private fun containingScope(offset: Int): Pair<Int, Int> {
-            var best = 0 to source.length
-            braces.forEach { (openIndex, closeIndex) ->
-                val start = tokens[openIndex].end
-                val end = tokens[closeIndex].start
-                if (offset in start..end && start >= best.first) best = start to end
+        private fun statementEnd(start: Int, limit: Int): Int =
+            firstMatching(start, limit) { it.type == MioTokenTypes.SEMICOLON }
+
+        private inline fun firstMatching(start: Int, end: Int, matches: (MioLexeme) -> Boolean): Int {
+            for (index in start until end) {
+                checkParsingCanceled(index)
+                if (matches(tokens[index])) return index
             }
-            return best
+            return end
         }
 
-        private fun findStatementEnd(start: Int): Int = (start until tokens.size).firstOrNull {
-            tokens[it].type == MioTokenTypes.SEMICOLON
-        } ?: tokens.size
-
-        private fun findToken(start: Int, type: IElementType, stopAt: Set<IElementType>): Int? {
-            for (index in start until tokens.size) {
-                if (tokens[index].type == type) return index
-                if (tokens[index].type in stopAt) return null
-            }
-            return null
-        }
-
-        private fun matchingEnd(start: Int, open: IElementType, close: IElementType): Int? {
-            var depth = 0
-            for (index in start until tokens.size) {
-                if (tokens[index].type == open) depth++
-                if (tokens[index].type == close && --depth == 0) return index
+        private fun findToken(start: Int, limit: Int, type: IElementType, stopAtBrace: Boolean = false): Int? {
+            for (index in start until limit) {
+                checkParsingCanceled(index)
+                val candidate = tokens[index].type
+                if (candidate == type) return index
+                if (candidate == MioTokenTypes.SEMICOLON || stopAtBrace && candidate == MioTokenTypes.LEFT_BRACE) return null
             }
             return null
         }
 
-        private fun matchingPairs(open: IElementType, close: IElementType): Map<Int, Int> {
+        private fun matchingPairs(open: IElementType, close: IElementType): IntArray {
             val stack = ArrayDeque<Int>()
-            val result = mutableMapOf<Int, Int>()
+            val result = IntArray(tokens.size) { -1 }
             tokens.forEachIndexed { index, token ->
+                checkParsingCanceled(index)
                 if (token.type == open) stack.addLast(index)
                 if (token.type == close && stack.isNotEmpty()) result[stack.removeLast()] = index
             }
@@ -314,6 +379,7 @@ class MioSemanticModel private constructor(
             if (start >= end) return ""
             return buildString {
                 for (index in start until end.coerceAtMost(tokens.size)) {
+                    checkParsingCanceled(index)
                     val text = tokens[index].text
                     val previous = tokens.getOrNull(index - 1)?.text
                     if (isTypeWord(text) && previous?.let(::isTypeWord) == true) append(' ')
@@ -332,13 +398,13 @@ class MioSemanticModel private constructor(
         }
 
         private fun parseTypeParameters(start: Int, end: Int): List<MioLexeme> {
-            val open = (start until end).firstOrNull { tokens[it].type == MioTokenTypes.OPERATOR && tokens[it].text == "<" }
-                ?: return emptyList()
-            val close = (open + 1 until end).firstOrNull { tokens[it].type == MioTokenTypes.OPERATOR && tokens[it].text == ">" }
-                ?: return emptyList()
+            val open = firstMatching(start, end) { it.text == "<" }
+            val close = firstMatching(open + 1, end) { it.text == ">" }
+            if (close == end) return emptyList()
             val result = mutableListOf<MioLexeme>()
             var expectName = true
             for (index in open + 1 until close) {
+                checkParsingCanceled(index)
                 val token = tokens[index]
                 if (expectName && token.type == MioTokenTypes.IDENTIFIER) {
                     result += token
@@ -350,23 +416,21 @@ class MioSemanticModel private constructor(
         }
 
         private fun documentationBefore(tokenIndex: Int): String? {
-            val declarationStart = tokens.getOrNull(tokenIndex - 1)?.takeIf { it.text == "koukai" }?.start
-                ?: tokens.getOrNull(tokenIndex)?.start
-                ?: return null
-            val comments = mutableListOf<String>()
-            var cursor = allLexemes.indexOfLast { it.end <= declarationStart }
+            val start = if (tokens.getOrNull(tokenIndex - 1)?.text == "koukai") tokenIndex - 1 else tokenIndex
+            val comments = ArrayDeque<String>()
+            var cursor = lexemeIndices[start] - 1
             while (cursor >= 0) {
-                val lexeme = allLexemes[cursor]
+                checkParsingCanceled(cursor)
+                val lexeme = allLexemes[cursor--]
                 if (lexeme.type == TokenType.WHITE_SPACE) {
-                    if (lexeme.text.count { it == '\n' } > 1) break
-                    cursor--
-                    continue
+                    val newline = lexeme.text.indexOf('\n')
+                    if (newline >= 0 && lexeme.text.indexOf('\n', newline + 1) >= 0) break
+                } else {
+                    if (lexeme.type !in COMMENT_TYPES) break
+                    comments.addFirst(cleanComment(lexeme.text))
                 }
-                if (lexeme.type !in COMMENT_TYPES) break
-                comments.add(0, cleanComment(lexeme.text))
-                cursor--
             }
-            return comments.joinToString("\n").trim().ifBlank { null }
+            return comments.takeIf { it.isNotEmpty() }?.joinToString("\n")?.trim()?.ifBlank { null }
         }
 
         private fun cleanComment(text: String): String = when {
@@ -385,10 +449,15 @@ fun tokenize(source: String): List<MioLexeme> {
     lexer.start(source, 0, source.length, 0)
     return buildList {
         while (lexer.tokenType != null) {
+            checkParsingCanceled(size)
             add(MioLexeme(lexer.tokenType!!, source.substring(lexer.tokenStart, lexer.tokenEnd), lexer.tokenStart, lexer.tokenEnd))
             lexer.advance()
         }
     }
+}
+
+private fun checkParsingCanceled(index: Int) {
+    if (index and 63 == 0) ProgressManager.checkCanceled()
 }
 
 fun isValidImportPath(path: String): Boolean {

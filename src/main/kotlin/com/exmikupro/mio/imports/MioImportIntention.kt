@@ -23,9 +23,9 @@ class MioImportIntention : PsiElementBaseIntentionAction() {
         val reference = qualifiedReferenceAt(file.text, editor.caretModel.offset) ?: return false
         val model = MioProjectModel.getInstance(project)
         val sourceModel = model.model(file)
-        if (sourceModel.isInComment(editor.caretModel.offset) || sourceModel.isInString(editor.caretModel.offset)) return false
+        if (!sourceModel.isReady || sourceModel.isInComment(editor.caretModel.offset) || sourceModel.isInString(editor.caretModel.offset)) return false
         if (sourceModel.visibleSymbols(editor.caretModel.offset).any { it.name == reference.first }) return false
-        val imports = model.packageImports(file)
+        val imports = model.packageImportsIfReady(file) ?: return false
         if (imports.any { it.alias == reference.first }) return false
         val candidates = candidates(file, reference, model)
         if (candidates.isEmpty() || candidates.all { path -> imports.any { it.path == path } }) return false
@@ -38,7 +38,8 @@ class MioImportIntention : PsiElementBaseIntentionAction() {
         val actualEditor = editor ?: return
         val reference = qualifiedReferenceAt(file.text, actualEditor.caretModel.offset) ?: return
         val model = MioProjectModel.getInstance(project)
-        val paths = candidates(file, reference, model).filterNot { path -> model.packageImports(file).any { it.path == path } }
+        val imports = model.packageImportsIfReady(file) ?: return
+        val paths = candidates(file, reference, model).filterNot { path -> imports.any { it.path == path } }
         if (paths.size == 1) {
             insert(project, file, paths.single())
         } else if (paths.isNotEmpty()) {
@@ -53,17 +54,14 @@ class MioImportIntention : PsiElementBaseIntentionAction() {
     override fun startInWriteAction(): Boolean = false
 
     private fun candidates(file: PsiFile, reference: Pair<String, String>, model: MioProjectModel): List<String> =
-        model.availablePackages(file)
-            .filter { it.path.substringAfterLast('/') == reference.first }
+        model.packagesByAlias(file, reference.first)
             .filter { pkg -> pkg.symbols.any { it.name == reference.second && it.exported } }
-            .map { it.path }
+            .map { it.path }.toList()
 
     private fun insert(project: Project, file: PsiFile, path: String) {
         WriteCommandAction.runWriteCommandAction(project, "导入 $path", null, {
             val document = PsiDocumentManager.getInstance(project).getDocument(file) ?: return@runWriteCommandAction
-            val imports = MioProjectModel.getInstance(project).model(file).imports
-            MioImportEditor.addImport(document, imports, path)
-            PsiDocumentManager.getInstance(project).commitDocument(document)
+            MioImportEditor.addImport(file, document, path)
         }, file)
     }
 

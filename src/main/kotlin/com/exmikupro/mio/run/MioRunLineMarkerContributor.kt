@@ -12,7 +12,11 @@ import com.intellij.psi.util.PsiTreeUtil
 class MioRunLineMarkerContributor : RunLineMarkerContributor() {
     override fun getInfo(element: PsiElement): Info? {
         val file = element.containingFile as? MioFile ?: return null
-        if (file.virtualFile == null || element != firstExecutableLeaf(file)) return null
+        if (file.virtualFile == null) return null
+        if (isMioTestFile(file.name)) {
+            return if (mioTestName(element) != null) withExecutorActions(AllIcons.RunConfigurations.TestState.Run) else null
+        }
+        if (element != firstExecutableLeaf(file)) return null
         return withExecutorActions(AllIcons.RunConfigurations.TestState.Run)
     }
 

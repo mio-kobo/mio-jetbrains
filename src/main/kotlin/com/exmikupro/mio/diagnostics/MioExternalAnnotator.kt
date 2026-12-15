@@ -1,6 +1,7 @@
 package com.exmikupro.mio.diagnostics
 
 import com.exmikupro.mio.psi.MioFile
+import com.exmikupro.mio.semantic.MioProjectModel
 import com.intellij.codeInsight.intention.IntentionAction
 import com.intellij.lang.annotation.AnnotationHolder
 import com.intellij.lang.annotation.ExternalAnnotator
@@ -15,26 +16,30 @@ import com.intellij.psi.PsiFile
 data class MioAnnotationInput(
     val fileKey: String,
     val fileName: String,
-    val source: String,
+    val source: CharSequence,
     val sourceStamp: Long,
     val project: Project,
+    val generation: Long,
 )
 
 class MioExternalAnnotator : ExternalAnnotator<MioAnnotationInput, MioDiagnosticResult>() {
     override fun collectInformation(file: PsiFile, editor: Editor, hasErrors: Boolean): MioAnnotationInput? {
         if (file !is MioFile || !file.isPhysical || file.project.isDisposed) return null
+        val fileKey = file.virtualFile?.path ?: return null
+        MioProjectModel.getInstance(file.project).prefetch(file)
         return MioAnnotationInput(
-            fileKey = file.virtualFile?.path ?: return null,
+            fileKey = fileKey,
             fileName = file.name,
-            source = editor.document.immutableCharSequence.toString(),
+            source = editor.document.immutableCharSequence,
             sourceStamp = editor.document.modificationStamp,
             project = file.project,
+            generation = file.project.getService(MioDiagnosticService::class.java).begin(fileKey),
         )
     }
 
     override fun doAnnotate(input: MioAnnotationInput): MioDiagnosticResult = input.project
         .getService(MioDiagnosticService::class.java)
-        .check(input.fileKey, input.fileName, input.source, input.sourceStamp)
+        .check(input.fileKey, input.fileName, input.source.toString(), input.sourceStamp, input.generation)
 
     override fun apply(file: PsiFile, result: MioDiagnosticResult, holder: AnnotationHolder) {
         val document = PsiDocumentManager.getInstance(file.project).getDocument(file) ?: return

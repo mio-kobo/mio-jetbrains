@@ -81,4 +81,60 @@ class MioSemanticModelTest {
         assertFalse(isValidImportPath("kiso/../math"))
         assertFalse(isValidImportPath("/kiso/math"))
     }
+    @Test(timeout = 15000)
+    fun `large documented declarations keep precise scopes and binary lookups`() {
+        val count = 2400
+        val source = documentedSource(count)
+        val model = MioSemanticModel.parse(source)
+        assertTrue(source.count { it == '\n' } > 5000)
+        assertEquals(count, model.topLevelSymbols().size)
+        val locals = model.symbols.filter { it.kind == MioSymbolKind.VARIABLE }
+        for (index in 0 until count) {
+            val fn = model.topLevelSymbols()[index]
+            val local = locals[index]
+            assertEquals("documentation $index", fn.documentation)
+            assertEquals("local $index", local.documentation)
+            assertEquals('{', source[local.scopeStart - 1])
+            assertEquals('}', source[local.scopeEnd])
+            assertEquals("value$index", model.lexemeAt(local.declarationOffset)?.text)
+            assertEquals("// local $index", model.lexemeAt(source.lastIndexOf("// local ", local.declarationOffset))?.text)
+        }
+        assertEquals(model.lexemes.last(), model.lexemeAt(source.length))
+        assertEquals(null, model.lexemeAt(-1))
+        assertEquals(null, model.lexemeAt(source.length + 1))
+    }
+
+    @Test(timeout = 15000)
+    fun `parse and lookups scale for incomplete and documented files`() {
+        val small = documentedSource(800) + incompleteSource(800)
+        val large = documentedSource(3200) + incompleteSource(3200)
+        val clock = java.lang.management.ManagementFactory.getThreadMXBean()
+        fun now() = if (clock.isCurrentThreadCpuTimeSupported && clock.isThreadCpuTimeEnabled)
+            clock.currentThreadCpuTime else System.nanoTime()
+        fun sample(source: String): Long {
+            val start = now()
+            val model = MioSemanticModel.parse(source)
+            for (symbol in model.symbols) {
+                check(model.lexemeAt(symbol.declarationOffset)?.text == symbol.name)
+            }
+            return now() - start
+        }
+        repeat(4) { sample(small); sample(large) }
+        val samples = List(4) { sample(small) to sample(large) }
+        val smallTime = samples.minOf { it.first }
+        val largeTime = samples.minOf { it.second }
+        assertTrue("4× source size took ${largeTime / 1_000_000} ms vs ${smallTime / 1_000_000} ms",
+            largeTime < smallTime * 8 + 8_000_000)
+    }
+
+    private fun documentedSource(count: Int) = buildString {
+        repeat(count) { i ->
+            append("// documentation $i\nkoukai waza f$i(n: int64) -> int64 {\n")
+            append("// local $i\nkaku value$i = n;\nkaesu value$i;\n}\n")
+        }
+    }
+
+    private fun incompleteSource(count: Int) = buildString {
+        repeat(count) { i -> append("kaku incomplete$i\nwaza unfinished$i(\n") }
+    }
 }

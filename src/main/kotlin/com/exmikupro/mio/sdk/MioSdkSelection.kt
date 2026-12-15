@@ -11,11 +11,12 @@ object MioSdkSelection {
         return id.takeIf(String::isNotBlank)?.let(MioSdkRegistry.getInstance()::find)
     }
 
-    fun bunkoPath(project: Project): Path? {
+    internal fun configuredBunkoPath(project: Project): Path? {
         val settings = MioSettings.getInstance(project)
         val configured = settings.bunkoPath.ifBlank { selected(project)?.bunkoPath.orEmpty() }
         return configured.takeIf(String::isNotBlank)
             ?.let { runCatching { Path.of(it).toAbsolutePath().normalize() }.getOrNull() }
-            ?.takeIf { MioBunkoValidator.problem(it) == null }
+
     }
+    fun bunkoPath(project: Project): Path? = configuredBunkoPath(project)?.takeIf { MioBunkoValidator.problem(it) == null }
 }

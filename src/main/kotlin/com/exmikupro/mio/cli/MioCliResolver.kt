@@ -29,6 +29,8 @@ data class MioCliResolution(
     val problem: MioCliProblem? = null,
     val message: String = "",
     val supportsProgramArguments: Boolean = false,
+    val supportsArgumentSeparator: Boolean = false,
+    val supportsLanguageOption: Boolean = false,
 ) {
     val isAvailable: Boolean
         get() = executable != null && problem == null
